@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="robots" content="noindex" />
+  <meta name="theme-color" content="#0b0d14" />
+  <title>Squad World</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><polygon points='16,2 29,9 29,23 16,30 3,23 3,9' fill='%23a78bfa'/></svg>" />
+</head>
+<body>
+  <div id="scene"></div>
+
+  <header class="top">
+    <div class="brand"><span class="hex"></span><div><h1>Squad World</h1><p>Marvz Studio · the Grokbot squad &amp; Claude</p></div></div>
+    <div class="status"><span id="mode" class="mode demo">DEMO</span><span id="note"></span></div>
+    <button id="auth" class="ghost" hidden></button>
+  </header>
+
+  <aside class="panel" aria-label="Agents"><h2>The squad</h2><div id="roster"></div></aside>
+  <section id="detail" class="drawer" aria-live="polite"></section>
+
+  <footer class="feedbar"><h2>Live feed</h2><ul id="feed"></ul></footer>
+
+  <dialog id="login">
+    <form id="login-form" method="dialog">
+      <h2>Sign in to Squad CRM</h2>
+      <p>Use the same email and password as the CRM. The world only reads what your account can already see.</p>
+      <label>Email<input name="email" type="email" autocomplete="username" required /></label>
+      <label>Password<input name="password" type="password" autocomplete="current-password" required /></label>
+      <p id="login-err" class="err"></p>
+      <div class="row"><button type="button" id="login-demo" class="ghost">Keep watching the demo</button><button type="submit">Sign in</button></div>
+    </form>
+  </dialog>
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>

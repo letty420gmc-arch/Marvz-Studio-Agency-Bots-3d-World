@@ -1,0 +1,24 @@
+{
+  "name": "agent-world",
+  "version": "0.1.0",
+  "private": true,
+  "description": "A live 3D world where Letty watches the Grokbot squad and Claude work, fed by Squad CRM",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "^2.120.0",
+    "three": "^0.187.0"
+  },
+  "devDependencies": {
+    "@types/three": "^0.187.0",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.3"
+  }
+}
