@@ -28,13 +28,14 @@ function render() {
 function renderRoster() {
   const order = ["top_g", "hunter", "jordan", "quinn", "dana", "claude", "letty", "marvin"];
   const sorted = [...states].sort((a, b) => idx(order, a.agent.code) - idx(order, b.agent.code));
-  $("#roster").innerHTML = sorted.map((s) => `
+  const html = sorted.map((s) => `
     <button class="card ${s.agent.code === selected ? "sel" : ""} st-${s.status}" data-code="${s.agent.code}" style="--c:${s.agent.color}">
       <span class="avatar">${esc(s.agent.name.slice(0, 1))}</span>
       <span class="who"><b>${esc(s.agent.name)}</b><small>${esc(s.agent.title)}</small></span>
       <span class="pill">${esc(STATUS_LABEL[s.status])}</span>
       <span class="doing">${esc(s.statusText)}</span>
     </button>`).join("");
+  if (!setHtml($("#roster"), html)) return;
   $("#roster").querySelectorAll<HTMLButtonElement>(".card").forEach((b) =>
     b.addEventListener("click", () => world.select(b.dataset.code === selected ? null : b.dataset.code!)));
 }
@@ -43,10 +44,11 @@ function renderDetail() {
   const el = $("#detail");
   const s = states.find((x) => x.agent.code === selected);
   if (!s) { el.classList.remove("open"); return; }
+  const wasOpen = el.classList.contains("open");
   el.classList.add("open");
   const link = s.agent.code === "claude" ? "" : CRM_URL
     ? `<a class="crm" href="${esc(CRM_URL)}/activity?agent=${encodeURIComponent(s.agent.code)}" target="_blank" rel="noopener">Open in CRM ↗</a>` : "";
-  el.innerHTML = `
+  const html = `
     <header style="--c:${s.agent.color}">
       <span class="avatar big">${esc(s.agent.name.slice(0, 1))}</span>
       <div><h2>${esc(s.agent.name)}</h2><p>${esc(s.agent.title)} · ${s.agent.kind === "ai" ? "AI agent" : "Human"}</p></div>
@@ -61,6 +63,9 @@ function renderDetail() {
       <li><span>${esc(verb(a.action))}</span><p>${esc(a.summary)}</p><time>${timeAgo(a.created_at)}</time></li>`).join("")
       : `<li class="empty">Nothing in the last two weeks.</li>`}</ol>
     ${link}`;
+  const top = el.scrollTop;
+  if (!setHtml(el, html)) return;
+  if (wasOpen) el.scrollTop = top;
   el.querySelector(".x")!.addEventListener("click", () => world.select(null));
 }
 
@@ -68,8 +73,14 @@ function renderFeed() {
   const all = [...snap.activity, ...claude].sort((a, b) => +new Date(b.created_at) - +new Date(a.created_at)).slice(0, 30);
   const color = (code: string | null) => states.find((s) => s.agent.code === code)?.agent.color ?? "#888";
   const name = (code: string | null) => states.find((s) => s.agent.code === code)?.agent.name ?? code ?? "System";
-  $("#feed").innerHTML = all.map((a) => `
-    <li style="--c:${color(a.agent_code)}"><b>${esc(name(a.agent_code))}</b> ${esc(a.summary)} <time>${timeAgo(a.created_at)}</time></li>`).join("");
+  setHtml($("#feed"), all.map((a) => `
+    <li style="--c:${color(a.agent_code)}"><b>${esc(name(a.agent_code))}</b> ${esc(a.summary)} <time>${timeAgo(a.created_at)}</time></li>`).join(""));
+}
+
+/** Replace an element's HTML only when it changed, so clicks and scroll positions survive refreshes. */
+function setHtml(el: HTMLElement, html: string) {
+  if (el.dataset.html === html) return false;
+  el.dataset.html = html; el.innerHTML = html; return true;
 }
 
 function setMode(m: Mode, note = "") {

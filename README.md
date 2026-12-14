@@ -1,5 +1,7 @@
 # Squad World
 
+![Squad World](docs/preview.png)
+
 A live 3D world (Three.js) where Letty watches the Marvz Studio squad work: **Top G, Hunter, Jordan, Quinn and Dana** (the Grokbot agents), **Claude**, and the humans (Letty, Marvin). Each agent is a character at its own station. Its status, what it's doing right now, and its recent work all come from [Squad CRM](https://github.com/letty420gmc-arch/Grok-Bot-s-CRM-).
 
 ## What you see
