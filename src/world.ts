@@ -1,8 +1,12 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { CSS2DRenderer, CSS2DObject } from "three/examples/jsm/renderers/CSS2DRenderer.js";
+import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer.js";
+import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
+import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
+import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 import type { AgentState, Activity, Status } from "./data";
-import { STATUS_LABEL, verb } from "./data";
+import { STATUS_LABEL, duration, verb } from "./data";
 
 const STATUS_COLOR: Record<Status, number> = {
   working: 0x34d399, recent: 0x60a5fa, idle: 0x6b7280, blocked: 0xf87171, waiting: 0xf5b84b,
@@ -35,6 +39,10 @@ interface Station {
   wander: { target: THREE.Vector3; until: number };
   jumpUntil: number;
   color: THREE.Color;
+  radius: number;
+  /** A delivery walk to another station: go, hand over, come back. */
+  trip: { to: Station; phase: "go" | "hand" | "back"; until: number; crate: THREE.Mesh } | null;
+  lastDraw: number;
 }
 
 export class World {
@@ -44,7 +52,11 @@ export class World {
   private camera: THREE.PerspectiveCamera;
   private controls: OrbitControls;
   private stations = new Map<string, Station>();
-  private packets: { mesh: THREE.Mesh; from: THREE.Vector3; to: THREE.Vector3; t0: number; dur: number }[] = [];
+  private packets: { mesh: THREE.Object3D; from: THREE.Vector3; to: THREE.Vector3; t0: number; dur: number; arc: number; onDone?: () => void }[] = [];
+  private composer: EffectComposer;
+  private motes!: THREE.Points;
+  private lastInteraction = 0;
+  private selected: string | null = null;
   private clock = new THREE.Clock();
   private ray = new THREE.Raycaster();
   private camGoal: { pos: THREE.Vector3; target: THREE.Vector3 } | null = null;
@@ -70,7 +82,16 @@ export class World {
     this.controls.maxPolarAngle = Math.PI * 0.46;
     this.controls.minDistance = 8;
     this.controls.maxDistance = 70;
-    this.controls.addEventListener("start", () => { this.camGoal = null; });
+    this.controls.addEventListener("start", () => { this.camGoal = null; this.controls.autoRotate = false; });
+    this.controls.addEventListener("end", () => { this.lastInteraction = performance.now(); });
+    this.controls.autoRotateSpeed = 0.35;
+    this.controls.autoRotate = true;
+
+    // Bloom makes screens, visors, rims and packets glow.
+    this.composer = new EffectComposer(this.renderer);
+    this.composer.addPass(new RenderPass(this.scene, this.camera));
+    this.composer.addPass(new UnrealBloomPass(new THREE.Vector2(1, 1), 0.55, 0.5, 0.82));
+    this.composer.addPass(new OutputPass());
 
     this.buildEnvironment();
     this.resize();
@@ -133,13 +154,29 @@ export class World {
     }
     g.setAttribute("position", new THREE.Float32BufferAttribute(pts, 3));
     s.add(new THREE.Points(g, new THREE.PointsMaterial({ color: 0x8c93b8, size: 0.6, fog: false })));
+
+    // Drifting light motes above the island
+    const mg = new THREE.BufferGeometry();
+    const mp: number[] = [];
+    for (let i = 0; i < 260; i++) {
+      const a = Math.random() * Math.PI * 2, r = Math.sqrt(Math.random()) * 30;
+      mp.push(Math.cos(a) * r + 4, Math.random() * 12, Math.sin(a) * r - 2);
+    }
+    mg.setAttribute("position", new THREE.Float32BufferAttribute(mp, 3));
+    this.motes = new THREE.Points(mg, new THREE.PointsMaterial({
+      color: 0xc4b5fd, size: 0.12, transparent: true, opacity: 0.7, depthWrite: false, blending: THREE.AdditiveBlending,
+    }));
+    s.add(this.motes);
   }
 
   private resize() {
     const w = this.host.clientWidth, h = this.host.clientHeight;
     this.renderer.setSize(w, h);
+    this.composer.setSize(w, h);
+    this.composer.setPixelRatio(Math.min(devicePixelRatio, 2));
     this.labels.setSize(w, h);
     this.camera.aspect = w / h;
+    this.camera.fov = w / h < 1 ? 62 : 42; // portrait phones need a wider lens to fit the island
     this.camera.updateProjectionMatrix();
   }
 
@@ -213,8 +250,9 @@ export class World {
       new THREE.MeshBasicMaterial({ color: 0x6b7280, transparent: true, opacity: 0.9, side: THREE.DoubleSide }));
     ring.rotation.x = -Math.PI / 2; ring.position.y = 0.02; bot.add(ring);
 
-    const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.25, 0.25, 14, 16, 1, true),
-      new THREE.MeshBasicMaterial({ color: 0xf87171, transparent: true, opacity: 0.18, depthWrite: false, side: THREE.DoubleSide }));
+    const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.32, 14, 20, 1, true),
+      new THREE.MeshBasicMaterial({ color: 0xf87171, transparent: true, opacity: 0.08, depthWrite: false,
+        side: THREE.DoubleSide, blending: THREE.AdditiveBlending, toneMapped: false }));
     beam.position.y = 7.5; beam.visible = false; group.add(beam);
 
     // Floating name tag + speech bubble (HTML, always readable)
@@ -233,8 +271,8 @@ export class World {
 
     return {
       code: agent.code, group, bot, body, ring, beam, screen: { canvas, tex }, tag, bubble,
-      home: deskSpot.clone(), desk: deskSpot, state, color,
-      wander: { target: deskSpot.clone(), until: 0 }, jumpUntil: 0,
+      home: deskSpot.clone(), desk: deskSpot, state, color, radius: r,
+      wander: { target: deskSpot.clone(), until: 0 }, jumpUntil: 0, trip: null, lastDraw: 0,
     };
   }
 
@@ -304,8 +342,7 @@ export class World {
       }
       spark.position.y = 2.65; spark.name = "spark"; bot.add(spark);
     }
-    bot.rotation.y = Math.PI; // face the desk (−z)
-    return bot;
+    return bot; // front is local −z: facing the desk
   }
 
   private addProp(code: string, group: THREE.Group, color: THREE.Color, r: number) {
@@ -377,7 +414,7 @@ export class World {
     (st.beam.material as THREE.MeshBasicMaterial).color.setHex(c);
     st.tag.innerHTML = `<b style="--c:${state.agent.color}">${esc(state.agent.name)}</b>`
       + `<span class="dot" style="background:#${c.toString(16).padStart(6, "0")}"></span>`
-      + `<small>${esc(STATUS_LABEL[state.status])}</small>`;
+      + `<small>${esc(STATUS_LABEL[state.status])}${state.onTaskSince && state.status === "working" ? " · " + duration(state.onTaskSince) : ""}</small>`;
     st.tag.classList.toggle("alert", st.beam.visible);
     this.drawScreen(st);
   }
@@ -393,8 +430,15 @@ export class World {
     g.font = "500 22px system-ui, sans-serif";
     g.fillStyle = "#" + STATUS_COLOR[state.status].toString(16).padStart(6, "0");
     g.fillText("● " + clip(g, state.statusText, 470), 20, 84);
+    if (state.onTaskSince) {
+      g.font = "500 18px system-ui, sans-serif"; g.fillStyle = "#9aa3c0";
+      g.fillText(`On task ${duration(state.onTaskSince)}`, 380, 44);
+    }
     g.font = "18px ui-monospace, monospace"; g.fillStyle = "#9aa3c0";
-    state.recent.slice(0, 6).forEach((a, i) => g.fillText(clip(g, "› " + a.summary, 472), 20, 124 + i * 27));
+    state.recent.slice(0, 5).forEach((a, i) => g.fillText(clip(g, "› " + a.summary, 472), 20, 124 + i * 27));
+    if (state.status === "working" && Math.floor(performance.now() / 500) % 2) {
+      g.fillStyle = state.agent.color; g.fillRect(20, 124 + 5 * 27 - 16, 11, 20);
+    }
     tex.needsUpdate = true;
   }
 
@@ -404,12 +448,70 @@ export class World {
     const st = a.agent_code ? this.stations.get(a.agent_code) : undefined;
     if (!st) return;
     st.jumpUntil = performance.now() + 900;
-    st.bubble.innerHTML = `<i>${esc(verb(a.action))}</i>${esc(a.summary)}`;
+    st.bubble.innerHTML = `<i>${esc(verb(a.action))}</i><span>${esc(a.summary)}</span>`;
     st.bubble.classList.add("show");
     clearTimeout(st.bubbleTimer);
     st.bubbleTimer = window.setTimeout(() => st.bubble.classList.remove("show"), 6500);
     const to = handoffTo ? this.stations.get(handoffTo) : undefined;
-    if (to && to !== st) this.flyPacket(st, to);
+    if (!to || to === st) return;
+    if (!st.trip && !to.trip && st.code !== "claude" && to.code !== "claude") this.startTrip(st, to);
+    else this.flyPacket(st, to);
+  }
+
+  /** The agent picks up a glowing crate and walks it over to the next station. */
+  private startTrip(st: Station, to: Station) {
+    const crate = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.42, 0.42),
+      new THREE.MeshStandardMaterial({ color: st.color, emissive: st.color, emissiveIntensity: 1.2, roughness: 0.3 }));
+    crate.position.set(0, 1.15, -0.55);
+    crate.castShadow = true;
+    st.bot.add(crate);
+    this.scene.attach(st.bot);
+    st.trip = { to, phase: "go", until: 0, crate };
+  }
+
+  private tripTick(st: Station, dt: number, t: number, now: number) {
+    const trip = st.trip!;
+    const bot = st.bot;
+    let goal: THREE.Vector3;
+    if (trip.phase === "back") goal = st.group.localToWorld(st.desk.clone());
+    else {
+      const tp = trip.to.group.position;
+      const dir = bot.position.clone().sub(tp).setY(0).normalize();
+      goal = tp.clone().addScaledVector(dir, trip.to.radius - 0.4);
+    }
+    if (trip.phase === "hand") {
+      bot.position.y = 0.28 + Math.sin(t * 6) * 0.03;
+      if (now > trip.until) trip.phase = "back";
+      return;
+    }
+    const d = goal.clone().sub(bot.position).setY(0);
+    const dist = d.length();
+    if (dist < 0.08) {
+      if (trip.phase === "go") {
+        // Hand the crate over: it floats into the other agent's arms.
+        const crate = trip.crate;
+        this.scene.attach(crate);
+        const target = trip.to.bot.getWorldPosition(new THREE.Vector3()).setY(1.4);
+        this.packets.push({ mesh: crate, from: crate.position.clone(), to: target, t0: now, dur: 900, arc: 0.6,
+          onDone: () => { trip.to.jumpUntil = performance.now() + 700; } });
+        trip.phase = "hand"; trip.until = now + 1100;
+      } else {
+        st.group.attach(bot);
+        bot.position.copy(st.desk);
+        st.trip = null;
+      }
+      return;
+    }
+    bot.position.addScaledVector(d.normalize(), Math.min(dist, dt * 3.4));
+    bot.position.y = 0.28 + Math.abs(Math.sin(t * 11)) * 0.1;
+    const yaw = Math.atan2(-d.x, -d.z);
+    bot.rotation.y += angleDelta(bot.rotation.y, yaw) * Math.min(1, dt * 8);
+    const armL = bot.getObjectByName("armL"), armR = bot.getObjectByName("armR");
+    if (armL && armR) {
+      const carrying = trip.phase === "go";
+      armL.rotation.x = carrying ? -1.3 : Math.sin(t * 11) * 0.6;
+      armR.rotation.x = carrying ? -1.3 : -Math.sin(t * 11) * 0.6;
+    }
   }
 
   private flyPacket(from: Station, to: Station) {
@@ -420,10 +522,13 @@ export class World {
     this.scene.add(mesh);
     const a = from.group.position.clone().setY(2.2);
     const b = to.group.position.clone().setY(2.2);
-    this.packets.push({ mesh, from: a, to: b, t0: performance.now(), dur: 1800 + a.distanceTo(b) * 40 });
+    this.packets.push({ mesh, from: a, to: b, t0: performance.now(), dur: 1800 + a.distanceTo(b) * 40, arc: 5 });
   }
 
   select(code: string | null) {
+    this.selected = code;
+    this.controls.autoRotate = false;
+    this.lastInteraction = performance.now();
     document.querySelectorAll(".tag.sel").forEach((t) => t.classList.remove("sel"));
     if (!code) {
       this.camGoal = { pos: new THREE.Vector3(5, 27, 40), target: new THREE.Vector3(5, 0, -1) };
@@ -460,6 +565,8 @@ export class World {
     for (const st of this.stations.values()) {
       const { bot, state } = st;
       const working = state.status === "working";
+      if (working && now - st.lastDraw > 500) { st.lastDraw = now; this.drawScreen(st); }
+      if (st.trip) { this.tripTick(st, dt, t, now); continue; }
       // Idle agents stroll around their platform; busy ones stay at the desk.
       let goal = st.desk;
       if (state.status === "idle" || state.status === "recent") {
@@ -477,10 +584,10 @@ export class World {
       const walking = dist > 0.05;
       if (walking) {
         bot.position.addScaledVector(toGoal.normalize(), Math.min(dist, dt * 1.3));
-        const yaw = Math.atan2(-toGoal.x, -toGoal.z) + Math.PI;
+        const yaw = Math.atan2(-toGoal.x, -toGoal.z);
         bot.rotation.y += angleDelta(bot.rotation.y, yaw) * Math.min(1, dt * 6);
       } else if (goal === st.desk) {
-        bot.rotation.y += angleDelta(bot.rotation.y, Math.PI) * Math.min(1, dt * 4);
+        bot.rotation.y += angleDelta(bot.rotation.y, 0) * Math.min(1, dt * 4);
       }
       // Bobbing, typing, jumping
       let y = 0.28;
@@ -500,7 +607,7 @@ export class World {
       const spark = bot.getObjectByName("spark");
       if (spark) spark.rotation.z = t * (working ? 3 : 0.6);
       st.ring.scale.setScalar(1 + (working ? Math.sin(t * 5) * 0.12 : 0));
-      if (st.beam.visible) (st.beam.material as THREE.MeshBasicMaterial).opacity = 0.12 + Math.sin(t * 3) * 0.08;
+      if (st.beam.visible) (st.beam.material as THREE.MeshBasicMaterial).opacity = 0.05 + (Math.sin(t * 3) + 1) * 0.025;
       st.group.traverse((o) => {
         if (o.name === "spin") o.rotation.y = t * (working ? 1.6 : 0.4);
         if (o.name === "blink") o.visible = Math.sin(t * 7 + o.position.y * 9) > -0.4;
@@ -511,14 +618,30 @@ export class World {
       const k = (now - p.t0) / p.dur;
       if (k >= 1) {
         this.scene.remove(p.mesh);
-        p.mesh.geometry.dispose();
+        (p.mesh as THREE.Mesh).geometry?.dispose();
+        p.onDone?.();
         return false;
       }
-      p.mesh.position.lerpVectors(p.from, p.to, k);
-      p.mesh.position.y += Math.sin(k * Math.PI) * 5;
+      const e = k < 0.5 ? 2 * k * k : 1 - (-2 * k + 2) ** 2 / 2; // ease in-out
+      p.mesh.position.lerpVectors(p.from, p.to, e);
+      p.mesh.position.y += Math.sin(e * Math.PI) * p.arc;
       p.mesh.rotation.y += dt * 5;
       return true;
     });
+
+    const mp = this.motes.geometry.attributes.position as THREE.BufferAttribute;
+    for (let i = 0; i < mp.count; i++) {
+      let y = mp.getY(i) + dt * (0.25 + (i % 7) * 0.05);
+      if (y > 12) y = 0;
+      mp.setY(i, y);
+      mp.setX(i, mp.getX(i) + Math.sin(t * 0.5 + i) * dt * 0.08);
+    }
+    mp.needsUpdate = true;
+
+    // Drift into a slow cinematic orbit when nobody is looking at anything in particular.
+    if (!this.selected && !this.camGoal && !this.controls.autoRotate && now - this.lastInteraction > 25000) {
+      this.controls.autoRotate = true;
+    }
 
     if (this.camGoal) {
       this.camera.position.lerp(this.camGoal.pos, Math.min(1, dt * 2.5));
@@ -526,7 +649,7 @@ export class World {
       if (this.camera.position.distanceTo(this.camGoal.pos) < 0.05) this.camGoal = null;
     }
     this.controls.update();
-    this.renderer.render(this.scene, this.camera);
+    this.composer.render();
     this.labels.render(this.scene, this.camera);
   }
 }

@@ -2,7 +2,7 @@ import "./style.css";
 import { World, esc } from "./world";
 import {
   type Activity, type AgentState, type Mode, type Snapshot,
-  CRM_URL, currentSession, deriveStates, handoffTarget, liveConfigured, loadClaude, loadDemo, loadLive,
+  CRM_URL, currentSession, deriveStates, duration, kpis, handoffTarget, liveConfigured, loadClaude, loadDemo, loadLive,
   signIn, signOut, STATUS_LABEL, subscribeActivity, supabase, timeAgo, verb,
 } from "./data";
 
@@ -20,9 +20,51 @@ let timers: number[] = [];
 function render() {
   states = deriveStates(snap, claude);
   world.setAgents(states);
+  renderKpis();
   renderRoster();
   renderDetail();
   renderFeed();
+}
+
+const usd = (n: number) => n >= 1000 ? `$${(n / 1000).toFixed(n >= 10000 ? 0 : 1)}k` : `$${Math.round(n)}`;
+const num = (n: number) => n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n);
+
+function renderKpis() {
+  const k = kpis(snap, states);
+  const chips: [string, string, boolean?][] = [
+    ["Working now", `${k.workingNow}/${states.filter((s) => s.agent.kind === "ai").length}`],
+    ["Actions today", String(k.actionsToday)],
+    ["Pipeline", usd(k.pipelineUsd)],
+    ["Signed this month", usd(k.signedMonthUsd)],
+    ["MRR", usd(k.mrrUsd)],
+    ["Win rate", k.winRate === null ? "–" : `${Math.round(k.winRate * 100)}%`],
+    ["Needs you", String(k.awaitingLetty), k.awaitingLetty > 0],
+  ];
+  setHtml($("#kpis"), chips.map(([l, v, w]) => `<div class="kpi ${w ? "warn" : ""}"><b>${esc(v)}</b><small>${esc(l)}</small></div>`).join(""));
+}
+
+function bars(daily: number[], color: string) {
+  const max = Math.max(1, ...daily);
+  const days = daily.map((_, i) => new Date(Date.now() - (6 - i) * 86400000).toLocaleDateString(undefined, { weekday: "narrow" }));
+  return `<div class="bars">${daily.map((v, i) => `<div title="${v} actions"><i style="height:${Math.max(4, (v / max) * 100)}%;background:${color};opacity:${v ? 1 : 0.25}"></i><small>${days[i]}</small></div>`).join("")}</div>`;
+}
+
+function rhythm(hourly: number[], color: string) {
+  const max = Math.max(1, ...hourly);
+  const total = hourly.reduce((a, b) => a + b, 0);
+  let peak = "";
+  if (total) {
+    // The busiest 4-hour window is the agent's usual shift.
+    let best = 0, at = 0;
+    for (let h = 0; h < 24; h++) {
+      const w = hourly[h] + hourly[(h + 1) % 24] + hourly[(h + 2) % 24] + hourly[(h + 3) % 24];
+      if (w > best) { best = w; at = h; }
+    }
+    const fmt = (h: number) => new Date(2000, 0, 1, h % 24).toLocaleTimeString(undefined, { hour: "numeric" });
+    peak = `Busiest ${fmt(at)}–${fmt(at + 4)}`;
+  }
+  return `<div class="rhythm">${hourly.map((v, h) => `<i title="${h}:00 · ${v} actions" style="background:${color};opacity:${v ? 0.2 + 0.8 * v / max : 0.06}"></i>`).join("")}</div>
+    <div class="rhythm-axis"><span>12a</span><span>6a</span><span>12p</span><span>6p</span><span>${esc(peak || "No activity in 2 weeks")}</span></div>`;
 }
 
 function renderRoster() {
@@ -55,9 +97,16 @@ function renderDetail() {
       <button class="x" aria-label="Close">✕</button>
     </header>
     <div class="now st-${s.status}"><span class="pill">${esc(STATUS_LABEL[s.status])}</span><p>${esc(s.statusText)}</p>
-      ${s.last ? `<small>Last action ${timeAgo(s.last.created_at)}</small>` : ""}</div>
+      <small>${s.onTaskSince ? `On this run of work for <b>${duration(s.onTaskSince)}</b> · ` : ""}${s.last ? `Last action ${timeAgo(s.last.created_at)}` : "No actions yet"}</small></div>
     ${s.agent.description ? `<p class="desc">${esc(s.agent.description)}</p>` : ""}
-    <div class="stats">${s.stats.map((x) => `<div class="${x.warn ? "warn" : ""}"><b>${esc(String(x.value))}</b><small>${esc(x.label)}</small></div>`).join("")}</div>
+    <h3>Results</h3>
+    <div class="stats">${s.stats.map((x) => `<div class="${x.warn ? "warn" : ""}"><b>${esc(String(x.value))}</b><small>${esc(x.label)}</small></div>`).join("")}
+      <div class="${s.tokensToday === null ? "muted" : ""}"><b>${s.tokensToday === null ? "–" : num(s.tokensToday)}</b>
+        <small>${s.tokensToday === null ? (s.agent.kind === "ai" ? "Tokens: not reported yet" : "Tokens: n/a") : `Tokens today · ${num(s.tokensWeek ?? 0)} this week`}</small></div>
+    </div>
+    <h3>Last 7 days</h3>${bars(s.daily, s.agent.color)}
+    <h3>When ${esc(s.agent.name)} works</h3>${rhythm(s.hourly, s.agent.color)}
+    ${s.upNext.length ? `<h3>Up next</h3><ul class="next">${s.upNext.map((n) => `<li class="${n.warn ? "warn" : ""}"><span>${esc(n.when)}</span>${esc(n.what)}</li>`).join("")}</ul>` : ""}
     <h3>Recent work</h3>
     <ol class="log">${s.recent.length ? s.recent.map((a) => `
       <li><span>${esc(verb(a.action))}</span><p>${esc(a.summary)}</p><time>${timeAgo(a.created_at)}</time></li>`).join("")
@@ -128,8 +177,11 @@ function startDemo(note: string) {
   render();
   // Replay past work so the world moves; clearly labelled as demo.
   const pool = snap.activity.filter((a) => a.agent_code);
+  const handoffs = pool.filter((a) => handoffTarget(a));
   timers.push(window.setInterval(() => {
-    const src = pool[Math.floor(Math.random() * pool.length)];
+    // Every other replayed event is a hand-off, so you can watch deliveries between stations.
+    const from = handoffs.length && Math.random() < 0.5 ? handoffs : pool;
+    const src = from[Math.floor(Math.random() * from.length)];
     onNewActivity({ ...src, id: `demo-${Date.now()}`, created_at: new Date().toISOString() });
   }, 6000));
 }

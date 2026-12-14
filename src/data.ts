@@ -11,6 +11,7 @@ export interface Agent {
 export interface Activity {
   id: number | string; agent_code: string | null; action: string;
   entity_type: string | null; summary: string; created_at: string;
+  payload?: Record<string, unknown> | null;
 }
 export interface Escalation {
   id: string; ref: number; raised_by: string; title: string;
@@ -21,10 +22,17 @@ export interface Escalation {
 export interface Batch { id: string; ref: number; status: string; submitted_by: string | null; submitted_at: string }
 export interface Lead { id: string; stage: string; owner_agent: string | null; stage_changed_at: string }
 export interface Project { id: string; name: string; status: string }
+export interface Deal {
+  id: string; status: string; one_off_total_usd: number; monthly_total_usd: number;
+  signed_at: string | null; created_by: string | null; created_at: string;
+}
+export interface Care { id: string; monthly_usd: number; status: string; renewal_date: string | null }
+export interface Milestone { id: string; project: string; title: string; due_date: string | null; status: string }
 
 export interface Snapshot {
   agents: Agent[]; activity: Activity[]; escalations: Escalation[];
   batches: Batch[]; leads: Lead[]; projects: Project[];
+  deals: Deal[]; care: Care[]; milestones: Milestone[];
 }
 
 export type Mode = "live" | "demo";
@@ -67,17 +75,21 @@ const OPEN_ESC = ["open", "in_review", "with_letty"];
 export async function loadLive(): Promise<Snapshot> {
   const c = supabase()!;
   const since = new Date(Date.now() - 14 * 86400000).toISOString();
-  const [agents, activity, escalations, batches, leads, projects] = await Promise.all([
+  const [agents, activity, escalations, batches, leads, projects, deals, care, milestones] = await Promise.all([
     c.from("agents").select("code,name,kind,title,description,color,active").order("code"),
-    c.from("activity_log").select("id,agent_code,action,entity_type,summary,created_at")
+    c.from("activity_log").select("id,agent_code,action,entity_type,summary,created_at,payload")
       .gte("created_at", since).order("created_at", { ascending: false }).limit(400),
     c.from("escalations").select("id,ref,raised_by,title,severity,status,assigned_to,created_at")
       .in("status", OPEN_ESC).order("created_at", { ascending: false }),
     c.from("approval_batches").select("id,ref,status,submitted_by,submitted_at").eq("status", "pending"),
     c.from("leads").select("id,stage,owner_agent,stage_changed_at").limit(1000),
     c.from("projects").select("id,name,status").in("status", ["planning", "active", "at_risk"]),
+    c.from("deals").select("id,status,one_off_total_usd,monthly_total_usd,signed_at,created_by,created_at").limit(1000),
+    c.from("care_subscriptions").select("id,monthly_usd,status,renewal_date").eq("status", "active"),
+    c.from("milestones").select("id,title,due_date,status,projects(name)").neq("status", "done")
+      .order("due_date", { ascending: true }).limit(60),
   ]);
-  for (const r of [agents, activity, escalations, batches, leads, projects]) if (r.error) throw r.error;
+  for (const r of [agents, activity, escalations, batches, leads, projects, deals, care, milestones]) if (r.error) throw r.error;
   const snap: Snapshot = {
     agents: agents.data as Agent[],
     activity: (activity.data as Activity[]).reverse(),
@@ -85,6 +97,10 @@ export async function loadLive(): Promise<Snapshot> {
     batches: batches.data as Batch[],
     leads: leads.data as Lead[],
     projects: projects.data as Project[],
+    deals: deals.data as Deal[],
+    care: care.data as Care[],
+    milestones: (milestones.data as unknown as (Omit<Milestone, "project"> & { projects: { name: string } | null })[])
+      .map(({ projects: pr, ...m }) => ({ ...m, project: pr?.name ?? "" })),
   };
   if (!snap.agents.length) {
     throw new Error("Signed in, but this account is not a squad member, so the CRM shows it nothing.");
@@ -104,12 +120,15 @@ export function subscribeActivity(onRow: (a: Activity) => void, onState: (s: str
 
 /** Bundled sample data from the CRM's demo export, shifted so it always looks current. */
 export function loadDemo(): Snapshot {
-  const d = demo as unknown as Snapshot & { activity_log: Activity[]; approval_batches: Batch[]; exported_at: string };
+  const d = demo as unknown as Snapshot & {
+    activity_log: Activity[]; approval_batches: Batch[]; care_subscriptions: Care[]; exported_at: string;
+  };
   const acts = d.activity_log;
   // Make the newest demo event "a few minutes ago".
   const newest = Math.max(...acts.map((a) => +new Date(a.created_at)));
   const shift = Date.now() - 4 * 60000 - newest;
   const t = (s: string) => new Date(+new Date(s) + shift).toISOString();
+  const td = (s: string | null) => s && new Date(+new Date(s + "T12:00:00Z") + shift).toISOString().slice(0, 10);
   return {
     agents: d.agents,
     activity: acts.map((a) => ({ ...a, created_at: t(a.created_at) })),
@@ -117,6 +136,10 @@ export function loadDemo(): Snapshot {
     batches: d.approval_batches.filter((b) => b.status === "pending"),
     leads: d.leads,
     projects: d.projects.filter((p) => ["planning", "active", "at_risk"].includes(p.status)),
+    deals: d.deals.map((x) => ({ ...x, created_at: t(x.created_at), signed_at: x.signed_at && t(x.signed_at) })),
+    care: d.care_subscriptions.filter((x) => x.status === "active").map((x) => ({ ...x, renewal_date: td(x.renewal_date) })),
+    milestones: d.milestones.map((m) => ({ ...m, due_date: td(m.due_date) }))
+      .sort((a, b) => (a.due_date ?? "").localeCompare(b.due_date ?? "")),
   };
 }
 
@@ -194,6 +217,48 @@ export interface AgentState {
   today: number;
   week: number;
   stats: { label: string; value: string | number; warn?: boolean }[];
+  /** Start of the current run of work (actions less than 30 min apart), if the agent is in one. */
+  onTaskSince: string | null;
+  /** Tokens the agent reported in activity payloads today; null when it reports none. */
+  tokensToday: number | null;
+  tokensWeek: number | null;
+  /** Actions per local hour of day over the last 14 days: the agent's real working rhythm. */
+  hourly: number[];
+  /** Actions per day, oldest first, last 7 days. */
+  daily: number[];
+  upNext: { when: string; what: string; warn?: boolean }[];
+}
+
+export interface Kpis {
+  pipelineUsd: number; signedMonthUsd: number; mrrUsd: number; winRate: number | null;
+  actionsToday: number; workingNow: number; openEscalations: number; awaitingLetty: number;
+}
+
+export function kpis(snap: Snapshot, states: AgentState[]): Kpis {
+  const month = new Date().toISOString().slice(0, 7);
+  const signed = snap.deals.filter((d) => d.status === "signed");
+  const lost = snap.deals.filter((d) => d.status === "lost");
+  return {
+    pipelineUsd: sum(snap.deals.filter((d) => d.status === "quoted" || d.status === "proposed").map((d) => +d.one_off_total_usd)),
+    signedMonthUsd: sum(signed.filter((d) => (d.signed_at ?? "").startsWith(month)).map((d) => +d.one_off_total_usd)),
+    mrrUsd: sum(snap.care.map((c) => +c.monthly_usd)),
+    winRate: signed.length + lost.length ? signed.length / (signed.length + lost.length) : null,
+    actionsToday: sum(states.filter((s) => s.agent.kind === "ai").map((s) => s.today)),
+    workingNow: states.filter((s) => s.status === "working").length,
+    openEscalations: snap.escalations.length,
+    awaitingLetty: snap.batches.length + snap.escalations.filter((e) => e.status === "with_letty").length,
+  };
+}
+const sum = (xs: number[]) => xs.reduce((a, b) => a + (Number.isFinite(b) ? b : 0), 0);
+
+/** Token counts, if an agent's bot includes them in the RPC payload (tokens, total_tokens or usage.total_tokens). */
+export function tokensOf(a: Activity): number | null {
+  const p = a.payload as Record<string, unknown> | null | undefined;
+  if (!p) return null;
+  const u = p.usage as Record<string, unknown> | undefined;
+  const v = p.tokens ?? p.total_tokens ?? u?.total_tokens ?? (u && (Number(u.input_tokens ?? 0) + Number(u.output_tokens ?? 0)) || undefined);
+  const n = Number(v);
+  return Number.isFinite(n) && n > 0 ? n : null;
 }
 
 export const STATUS_LABEL: Record<Status, string> = {
@@ -271,6 +336,58 @@ export function deriveStates(snap: Snapshot, claude: Activity[]): AgentState[] {
     }
     stats.push({ label: "Actions today", value: today });
 
+    // Current run of work: walk back through actions while gaps stay under 30 minutes.
+    let onTaskSince: string | null = null;
+    if (last && ago(last.created_at) < 30 * 60000) {
+      onTaskSince = last.created_at;
+      for (let i = 1; i < mine.length; i++) {
+        if (+new Date(mine[i - 1].created_at) - +new Date(mine[i].created_at) > 30 * 60000) break;
+        onTaskSince = mine[i].created_at;
+      }
+    }
+    const tok = (since: number) => {
+      const xs = mine.filter((a) => ago(a.created_at) < since).map(tokensOf).filter((n): n is number => n !== null);
+      return xs.length ? sum(xs) : null;
+    };
+    const hourly = new Array(24).fill(0);
+    mine.filter((a) => ago(a.created_at) < 14 * day).forEach((a) => hourly[new Date(a.created_at).getHours()]++);
+    const daily = new Array(7).fill(0);
+    const midnight = new Date(); midnight.setHours(0, 0, 0, 0);
+    mine.forEach((a) => {
+      const d = Math.floor((+midnight - +new Date(a.created_at)) / day) + 1;
+      const i = 6 - Math.max(0, d);
+      if (i >= 0 && i < 7) daily[i]++;
+    });
+
+    const upNext: AgentState["upNext"] = [];
+    const todayIso = new Date().toISOString().slice(0, 10);
+    switch (agent.code) {
+      case "dana":
+        snap.milestones.slice(0, 5).forEach((m) => upNext.push({
+          when: m.due_date ? shortDate(m.due_date) : "No date", what: `${m.title} · ${m.project}`,
+          warn: m.status === "slipped" || (!!m.due_date && m.due_date < todayIso),
+        }));
+        snap.care.filter((c) => c.renewal_date).slice(0, 2).forEach((c) => upNext.push({ when: shortDate(c.renewal_date!), what: "Care plan renewal" }));
+        break;
+      case "jordan":
+        snap.batches.forEach((b) => upNext.push({ when: timeAgo(b.submitted_at), what: `Batch #${b.ref} waiting for Letty's approval`, warn: true }));
+        if (leadsBy(["screened"])) upNext.push({ when: "Queue", what: `${leadsBy(["screened"])} screened leads to draft` });
+        if (leadsBy(["found"])) upNext.push({ when: "Queue", what: `${leadsBy(["found"])} new leads to screen` });
+        break;
+      case "quinn":
+        if (leadsBy(["replied"])) upNext.push({ when: "Queue", what: `${leadsBy(["replied"])} replies to follow up` });
+        if (leadsBy(["proposal"])) upNext.push({ when: "Waiting", what: `${leadsBy(["proposal"])} proposals out with clients` });
+        break;
+      case "top_g": case "letty": case "marvin":
+        openEsc.filter((e) => agent.code === "top_g" || e.status === "with_letty")
+          .forEach((e) => upNext.push({ when: e.severity, what: `E-${e.ref}: ${e.title}`, warn: e.severity === "high" || e.severity === "urgent" }));
+        if (agent.code !== "top_g") snap.batches.forEach((b) => upNext.push({ when: "Approve", what: `Outreach batch #${b.ref} from Jordan`, warn: true }));
+        break;
+      case "hunter":
+        if (leadsBy(["held"])) upNext.push({ when: "On hold", what: `${leadsBy(["held"])} leads waiting on details` });
+        break;
+    }
+
     let status: Status;
     let statusText: string;
     const urgent = raised.find((e) => e.severity === "urgent" || e.severity === "high");
@@ -287,8 +404,19 @@ export function deriveStates(snap: Snapshot, claude: Activity[]): AgentState[] {
     } else {
       status = "idle"; statusText = last ? `Last seen ${timeAgo(last.created_at)}` : "No activity yet";
     }
-    return { agent, status, statusText, last, recent: mine.slice(0, 12), today, week, stats };
+    return {
+      agent, status, statusText, last, recent: mine.slice(0, 12), today, week, stats,
+      onTaskSince, tokensToday: tok(day), tokensWeek: tok(7 * day), hourly, daily, upNext,
+    };
   });
+}
+
+export function shortDate(d: string) {
+  return new Date(d + "T12:00:00").toLocaleDateString(undefined, { month: "short", day: "numeric" });
+}
+export function duration(iso: string) {
+  const m = Math.max(1, Math.round(ago(iso) / 60000));
+  return m < 60 ? `${m}m` : `${Math.floor(m / 60)}h ${m % 60}m`;
 }
 
 export function timeAgo(iso: string) {
@@ -300,7 +428,17 @@ export function timeAgo(iso: string) {
 }
 
 /** Who a piece of work is handed to, so the world can fly a packet between stations. */
+const STAGE_OWNER: Record<string, string> = {
+  found: "hunter", screened: "jordan", draft_ready: "jordan", approved: "jordan", sent: "jordan",
+  replied: "quinn", discovery: "quinn", proposal: "quinn",
+  signed: "dana", in_delivery: "dana", delivered: "dana", care_plan: "dana",
+};
+
 export function handoffTarget(a: Activity): string | null {
+  if (a.action === "stage_change" || a.action === "advance_stage") {
+    const to = STAGE_OWNER[String((a.payload as { to?: string } | null)?.to ?? "")];
+    return to && to !== a.agent_code ? to : null;
+  }
   switch (a.action) {
     case "create_lead": case "create_leads_bulk": return "jordan";
     case "submit_draft_batch": return "letty";
