@@ -12,7 +12,11 @@
   <div id="scene"></div>
 
   <header class="top">
-    <div class="brand"><span class="hex"></span><div><h1>Squad World</h1><p>Marvz Studio · the Grokbot squad &amp; Claude</p></div></div>
+    <div class="brand">
+      <span class="hex"></span>
+      <button id="office-btn" class="office" aria-haspopup="menu" aria-expanded="false"><h1 id="office-name">Squad World</h1><p>Office ▾</p></button>
+      <div id="office-menu" class="menu" role="menu" hidden></div>
+    </div>
     <div id="kpis" class="kpis"></div>
     <div class="status"><span id="mode" class="mode demo">DEMO</span><span id="note"></span></div>
     <button id="auth" class="ghost" hidden></button>
@@ -25,8 +29,8 @@
 
   <dialog id="login">
     <form id="login-form" method="dialog">
-      <h2>Sign in to Squad CRM</h2>
-      <p>Use the same email and password as the CRM. The world only reads what your account can already see.</p>
+      <h2 id="login-title">Sign in to Squad CRM</h2>
+      <p id="login-sub">Use the same email and password as the CRM. The world only reads what your account can already see.</p>
       <label>Email<input name="email" type="email" autocomplete="username" required /></label>
       <label>Password<input name="password" type="password" autocomplete="current-password" required /></label>
       <p id="login-err" class="err"></p>

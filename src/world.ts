@@ -117,12 +117,43 @@ export class World {
   }
 
   // ---------------------------------------------------------------- scene
+  /** Clear every station so another office can move in. */
+  reset() {
+    for (const st of this.stations.values()) {
+      clearTimeout(st.bubbleTimer);
+      st.trip?.crate.removeFromParent();
+      st.bot.removeFromParent();
+      // CSS2D labels live in the DOM, so take their elements out too.
+      for (const g of [st.group, st.bot]) g.traverse((o) => { if (o instanceof CSS2DObject) o.element.remove(); });
+      st.group.removeFromParent();
+    }
+    this.stations.clear();
+    for (const p of this.packets) p.mesh.removeFromParent();
+    this.packets = [];
+    this.select(null);
+  }
+
+  /** Each office gets its own sky so you always know whose team you are watching. */
+  setTheme(i: number) {
+    const themes = [
+      [0x05060d, 0x1a1533, 0x2b1d3f], // violet night
+      [0x03080c, 0x0f2630, 0x123a3a], // teal dusk
+      [0x0b0604, 0x2a160f, 0x40210f], // ember
+      [0x04060f, 0x101c3a, 0x1b2c55], // deep blue
+    ][i % 4];
+    const u = this.sky.material.uniforms;
+    u.top.value.setHex(themes[0]); u.mid.value.setHex(themes[1]); u.low.value.setHex(themes[2]);
+    (this.scene.fog as THREE.Fog).color.setHex(themes[1]).multiplyScalar(0.6);
+  }
+
+  private sky!: THREE.Mesh<THREE.SphereGeometry, THREE.ShaderMaterial>;
+
   private buildEnvironment() {
     const s = this.scene;
     s.background = new THREE.Color(0x0b0d14);
     s.fog = new THREE.Fog(0x0e0f1c, 60, 150);
     // Gradient night sky: deep indigo overhead, a violet glow at the horizon.
-    const sky = new THREE.Mesh(new THREE.SphereGeometry(260, 32, 16), new THREE.ShaderMaterial({
+    const sky = this.sky = new THREE.Mesh(new THREE.SphereGeometry(260, 32, 16), new THREE.ShaderMaterial({
       side: THREE.BackSide, depthWrite: false, fog: false,
       uniforms: { top: { value: new THREE.Color(0x05060d) }, mid: { value: new THREE.Color(0x1a1533) }, low: { value: new THREE.Color(0x2b1d3f) } },
       vertexShader: "varying vec3 vP; void main(){ vP = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }",

@@ -47,11 +47,60 @@ export const CRM_URL = (import.meta.env.VITE_CRM_URL as string | undefined) ?? "
 const CLAUDE_REPOS = ((import.meta.env.VITE_CLAUDE_REPOS as string | undefined)
   ?? "letty420gmc-arch/Grok-Bot-s-CRM-,letty420gmc-arch/Marvz-Studio-Agency-Bots-3d-World").split(",").map((s) => s.trim()).filter(Boolean);
 
-let sb: SupabaseClient | null = null;
+// ---------------------------------------------------------------------------
+// Offices: one world per agent team. Each office signs in with its own CRM
+// account and keeps its own session, so it only ever shows what that account
+// can see; teams never mix. Offices come from VITE_OFFICES (JSON, for teams on
+// another CRM project) plus ones Letty adds in the app (same CRM, other account).
+// ---------------------------------------------------------------------------
+export interface Office { id: string; name: string; url: string; key: string; demo?: boolean; builtin?: boolean }
+
+const MAIN_OFFICE: Office = {
+  id: "marvz", name: (import.meta.env.VITE_OFFICE_NAME as string | undefined) ?? "Marvz Studio",
+  url: URL ?? "", key: KEY ?? "", demo: true, builtin: true,
+};
+function envOffices(): Office[] {
+  try {
+    const raw = import.meta.env.VITE_OFFICES as string | undefined;
+    return raw ? (JSON.parse(raw) as Office[]).map((o) => ({ ...o, builtin: true })) : [];
+  } catch { return []; }
+}
+const STORE = "squad-world-offices";
+function savedOffices(): Office[] {
+  try { return (JSON.parse(localStorage.getItem(STORE) ?? "[]") as { id: string; name: string }[]).map((o) => ({ ...o, url: URL ?? "", key: KEY ?? "" })); }
+  catch { return []; }
+}
+export function offices(): Office[] { return [MAIN_OFFICE, ...envOffices(), ...savedOffices()]; }
+export function addOffice(name: string): Office {
+  const id = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") + "-" + Date.now().toString(36);
+  const list = savedOffices().map(({ id, name }) => ({ id, name }));
+  localStorage.setItem(STORE, JSON.stringify([...list, { id, name }]));
+  return offices().find((o) => o.id === id)!;
+}
+export async function removeOffice(id: string) {
+  await clients.get(id)?.auth.signOut();
+  clients.delete(id);
+  localStorage.setItem(STORE, JSON.stringify(savedOffices().filter((o) => o.id !== id).map(({ id, name }) => ({ id, name }))));
+}
+
+let office: Office = MAIN_OFFICE;
+export const currentOffice = () => office;
+export function setOffice(id: string) { office = offices().find((o) => o.id === id) ?? MAIN_OFFICE; localStorage.setItem(STORE + "-current", office.id); }
+export function lastOfficeId() { return localStorage.getItem(STORE + "-current"); }
+export const officeLive = () => Boolean(office.url && office.key);
+
+const clients = new Map<string, SupabaseClient>();
 export function supabase() {
-  if (!liveConfigured) return null;
-  sb ??= createClient(URL!, KEY!, { auth: { persistSession: true, autoRefreshToken: true } });
-  return sb;
+  if (!officeLive()) return null;
+  let c = clients.get(office.id);
+  if (!c) {
+    // The main office keeps Supabase's default storage key; every other office gets its own session slot.
+    c = createClient(office.url, office.key, {
+      auth: { persistSession: true, autoRefreshToken: true, ...(office.builtin && office.id === MAIN_OFFICE.id ? {} : { storageKey: `sb-squad-world-${office.id}` }) },
+    });
+    clients.set(office.id, c);
+  }
+  return c;
 }
 
 export async function currentSession(): Promise<Session | null> {
@@ -111,7 +160,7 @@ export async function loadLive(): Promise<Snapshot> {
 /** Live inserts into activity_log (the CRM already publishes it to Realtime). */
 export function subscribeActivity(onRow: (a: Activity) => void, onState: (s: string) => void) {
   const c = supabase()!;
-  const ch = c.channel("agent-world-activity")
+  const ch = c.channel(`agent-world-activity-${office.id}`)
     .on("postgres_changes", { event: "INSERT", schema: "public", table: "activity_log" },
       (p) => onRow(p.new as Activity))
     .subscribe((s) => onState(s));
@@ -284,8 +333,12 @@ const ACTION_VERB: Record<string, string> = {
 };
 export const verb = (action: string) => ACTION_VERB[action] ?? action.replace(/_/g, " ");
 
-export function deriveStates(snap: Snapshot, claude: Activity[]): AgentState[] {
-  const agents = [...snap.agents.filter((a) => a.active || a.kind === "ai"), CLAUDE];
+export function emptySnapshot(): Snapshot {
+  return { agents: [], activity: [], escalations: [], batches: [], leads: [], projects: [], deals: [], care: [], milestones: [] };
+}
+
+export function deriveStates(snap: Snapshot, claude: Activity[], withClaude = true): AgentState[] {
+  const agents = [...snap.agents.filter((a) => a.active || a.kind === "ai"), ...(withClaude ? [CLAUDE] : [])];
   const all = [...snap.activity, ...claude];
   const openEsc = snap.escalations;
   const leadsBy = (stages: string[]) => snap.leads.filter((l) => stages.includes(l.stage)).length;
