@@ -51,7 +51,7 @@ Import the repo in Vercel (Vite is detected automatically) and set:
 VITE_SUPABASE_URL=https://tgwrpjozgnmwoaypxzsk.supabase.co
 VITE_SUPABASE_ANON_KEY=<the CRM's anon key: same value as NEXT_PUBLIC_SUPABASE_ANON_KEY>
 VITE_CRM_URL=https://squad-crm-gray.vercel.app
-VITE_CLAUDE_REPOS=letty420gmc-arch/Grok-Bot-s-CRM-,letty420gmc-arch/agent-world
+VITE_CLAUDE_REPOS=letty420gmc-arch/Grok-Bot-s-CRM-,letty420gmc-arch/Marvz-Studio-Agency-Bots-3d-World
 ```
 
 The service role key is never used.

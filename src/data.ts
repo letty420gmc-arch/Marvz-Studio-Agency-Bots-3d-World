@@ -45,7 +45,7 @@ const KEY = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined;
 export const liveConfigured = Boolean(URL && KEY);
 export const CRM_URL = (import.meta.env.VITE_CRM_URL as string | undefined) ?? "";
 const CLAUDE_REPOS = ((import.meta.env.VITE_CLAUDE_REPOS as string | undefined)
-  ?? "letty420gmc-arch/Grok-Bot-s-CRM-,letty420gmc-arch/agent-world").split(",").map((s) => s.trim()).filter(Boolean);
+  ?? "letty420gmc-arch/Grok-Bot-s-CRM-,letty420gmc-arch/Marvz-Studio-Agency-Bots-3d-World").split(",").map((s) => s.trim()).filter(Boolean);
 
 let sb: SupabaseClient | null = null;
 export function supabase() {
