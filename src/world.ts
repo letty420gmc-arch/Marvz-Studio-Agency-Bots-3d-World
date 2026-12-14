@@ -5,6 +5,8 @@ import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer
 import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
+import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import type { AgentState, Activity, Status } from "./data";
 import { STATUS_LABEL, duration, verb } from "./data";
 
@@ -61,6 +63,12 @@ export class World {
   private ray = new THREE.Raycaster();
   private camGoal: { pos: THREE.Vector3; target: THREE.Vector3 } | null = null;
   onSelect: (code: string | null) => void = () => {};
+  /** Resolves once the Blender-made models (island, robot, trees, rocks) are loaded. */
+  readonly ready: Promise<void>;
+  private models: Record<string, THREE.Group> = {};
+  private trees: THREE.Object3D[] = [];
+  private rocks: { obj: THREE.Object3D; base: number; phase: number }[] = [];
+  private clouds: THREE.Sprite[] = [];
 
   constructor(private host: HTMLElement) {
     this.renderer = new THREE.WebGLRenderer({ antialias: true });
@@ -68,7 +76,12 @@ export class World {
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.05;
     host.appendChild(this.renderer.domElement);
+    // Soft studio reflections on every glossy surface
+    const pmrem = new THREE.PMREMGenerator(this.renderer);
+    this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    this.scene.environmentIntensity = 0.25;
 
     this.labels = new CSS2DRenderer();
     this.labels.domElement.className = "labels";
@@ -88,12 +101,15 @@ export class World {
     this.controls.autoRotate = true;
 
     // Bloom makes screens, visors, rims and packets glow.
-    this.composer = new EffectComposer(this.renderer);
+    // Multisampled target keeps edges smooth through the post-processing chain.
+    this.composer = new EffectComposer(this.renderer,
+      new THREE.WebGLRenderTarget(1, 1, { samples: 4, type: THREE.HalfFloatType }));
     this.composer.addPass(new RenderPass(this.scene, this.camera));
-    this.composer.addPass(new UnrealBloomPass(new THREE.Vector2(1, 1), 0.55, 0.5, 0.82));
+    this.composer.addPass(new UnrealBloomPass(new THREE.Vector2(1, 1), 0.6, 0.45, 0.92));
     this.composer.addPass(new OutputPass());
 
     this.buildEnvironment();
+    this.ready = this.loadModels().catch((e) => { console.warn("Models failed to load; using simple shapes", e); });
     this.resize();
     addEventListener("resize", () => this.resize());
     this.labels.domElement.addEventListener("click", (e) => this.pick(e));
@@ -104,7 +120,17 @@ export class World {
   private buildEnvironment() {
     const s = this.scene;
     s.background = new THREE.Color(0x0b0d14);
-    s.fog = new THREE.Fog(0x0b0d14, 55, 130);
+    s.fog = new THREE.Fog(0x0e0f1c, 60, 150);
+    // Gradient night sky: deep indigo overhead, a violet glow at the horizon.
+    const sky = new THREE.Mesh(new THREE.SphereGeometry(260, 32, 16), new THREE.ShaderMaterial({
+      side: THREE.BackSide, depthWrite: false, fog: false,
+      uniforms: { top: { value: new THREE.Color(0x05060d) }, mid: { value: new THREE.Color(0x1a1533) }, low: { value: new THREE.Color(0x2b1d3f) } },
+      vertexShader: "varying vec3 vP; void main(){ vP = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }",
+      fragmentShader: "uniform vec3 top; uniform vec3 mid; uniform vec3 low; varying vec3 vP;"
+        + "void main(){ float h = vP.y; vec3 c = h > 0.0 ? mix(mid, top, pow(h, 0.6)) : mix(mid, low, pow(-h, 0.5));"
+        + "gl_FragColor = vec4(c, 1.0); }",
+    }));
+    s.add(sky);
 
     s.add(new THREE.HemisphereLight(0x9aa7ff, 0x1a1208, 0.9));
     const sun = new THREE.DirectionalLight(0xfff1dc, 1.6);
@@ -114,14 +140,9 @@ export class World {
     Object.assign(sun.shadow.camera, { left: -38, right: 38, top: 38, bottom: -38, far: 120 });
     s.add(sun);
 
-    // Island
-    const island = new THREE.Mesh(
-      new THREE.CylinderGeometry(24, 19, 3, 48),
-      new THREE.MeshStandardMaterial({ color: 0x161a26, roughness: 0.95 }),
-    );
-    island.position.y = -1.6; island.receiveShadow = true; s.add(island);
+    // A plain floor until the Blender island streams in
     const top = new THREE.Mesh(new THREE.CircleGeometry(24, 64), new THREE.MeshStandardMaterial({ color: 0x1b2030, roughness: 0.9 }));
-    top.rotation.x = -Math.PI / 2; top.position.y = -0.09; top.receiveShadow = true; s.add(top);
+    top.rotation.x = -Math.PI / 2; top.position.y = -0.09; top.receiveShadow = true; top.name = "placeholder"; s.add(top);
     const grid = new THREE.PolarGridHelper(23.5, 12, 8, 64, 0x2a3046, 0x222738);
     grid.position.y = -0.07; s.add(grid);
 
@@ -132,15 +153,10 @@ export class World {
 
     // Claude's lab: its own little island, joined to the squad by a bridge
     const [lx, lz] = LAYOUT.claude;
-    const lab = new THREE.Mesh(new THREE.CylinderGeometry(5, 3.8, 2.4, 32),
-      new THREE.MeshStandardMaterial({ color: 0x1d1a18, roughness: 0.95 }));
-    lab.position.set(lx, -1.3, lz); lab.receiveShadow = true; s.add(lab);
-    const labTop = new THREE.Mesh(new THREE.CircleGeometry(5, 40), new THREE.MeshStandardMaterial({ color: 0x2a2320, roughness: 0.9 }));
-    labTop.rotation.x = -Math.PI / 2; labTop.position.set(lx, -0.09, lz); labTop.receiveShadow = true; s.add(labTop);
     const dir = new THREE.Vector3(lx, 0, lz).normalize();
     const a = dir.clone().multiplyScalar(23), b = new THREE.Vector3(lx, 0, lz).addScaledVector(dir, -4.8);
     const bridge = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.18, a.distanceTo(b) + 0.6),
-      new THREE.MeshStandardMaterial({ color: 0x3a302b }));
+      new THREE.MeshStandardMaterial({ color: 0x3a302b, roughness: 0.8 }));
     bridge.position.copy(a.clone().add(b).multiplyScalar(0.5)).setY(-0.12);
     bridge.lookAt(b.x, -0.12, b.z); bridge.receiveShadow = true; s.add(bridge);
 
@@ -167,6 +183,89 @@ export class World {
       color: 0xc4b5fd, size: 0.12, transparent: true, opacity: 0.7, depthWrite: false, blending: THREE.AdditiveBlending,
     }));
     s.add(this.motes);
+  }
+
+  private async loadModels() {
+    const loader = new GLTFLoader();
+    const names = ["island", "bot", "tree", "rocks"];
+    const loaded = await Promise.all(names.map((n) => loader.loadAsync(`/models/${n}.glb`)));
+    names.forEach((n, i) => { this.models[n] = loaded[i].scene; });
+    const s = this.scene;
+
+    const island = this.models.island;
+    island.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (m.isMesh) {
+        m.receiveShadow = true; m.castShadow = false;
+        // Vertex colours carry the rock gradient; this tint sets the night-time brightness.
+        (m.material as THREE.MeshStandardMaterial).color.setRGB(0.3, 0.3, 0.36);
+      }
+    });
+    s.add(island);
+    s.getObjectByName("placeholder")?.removeFromParent();
+
+    // Trees around the rim, clear of the stations and the bridge to Claude's lab
+    const tree = this.models.tree;
+    tree.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (!m.isMesh) return;
+      m.castShadow = true;
+      const mat = m.material as THREE.MeshStandardMaterial;
+      if (mat.name === "Leaf") mat.color.set(0x24504f);
+      if (mat.name === "Bark") mat.color.set(0x2a1c16);
+    });
+    const stations = [...Object.values(LAYOUT), ...SPARE].map(([x, z]) => new THREE.Vector2(x, z));
+    const bridgeDir = Math.atan2(LAYOUT.claude[1], LAYOUT.claude[0]);
+    let placed = 0;
+    for (let i = 0; i < 400 && placed < 34; i++) {
+      const a = Math.random() * Math.PI * 2, r = 15.5 + Math.random() * 7.2;
+      const p = new THREE.Vector2(Math.cos(a) * r, Math.sin(a) * r);
+      if (stations.some((st) => st.distanceTo(p) < 4.6)) continue;
+      if (Math.abs(angleDelta(a, bridgeDir)) < 0.16) continue;
+      if (p.y > 6 && Math.abs(p.x) < 12) continue; // keep the front open towards the camera
+      const t = tree.clone();
+      t.position.set(p.x, 0, p.y);
+      t.rotation.y = Math.random() * Math.PI * 2;
+      t.scale.setScalar(0.8 + Math.random() * 0.8);
+      t.userData.phase = Math.random() * 6;
+      s.add(t); this.trees.push(t); placed++;
+    }
+    // A few on Claude's island too
+    for (const [dx, dz] of [[-3, -2.6], [3.2, -2], [2.6, 3]]) {
+      const t = tree.clone();
+      t.position.set(LAYOUT.claude[0] + dx, 0, LAYOUT.claude[1] + dz);
+      t.scale.setScalar(0.7); t.userData.phase = dx;
+      s.add(t); this.trees.push(t);
+    }
+
+    // Rocks drifting around the island
+    const rockSet = this.models.rocks.children;
+    this.models.rocks.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (m.isMesh) (m.material as THREE.MeshStandardMaterial).color.setRGB(0.32, 0.31, 0.38);
+    });
+    for (let i = 0; i < 9; i++) {
+      const r = rockSet[i % rockSet.length].clone();
+      const a = (i / 9) * Math.PI * 2 + Math.random() * 0.4, d = 31 + Math.random() * 12;
+      r.position.set(Math.cos(a) * d + 4, -4 + Math.random() * 9, Math.sin(a) * d - 3);
+      r.scale.setScalar(0.6 + Math.random() * 1.4);
+      r.rotation.set(0, Math.random() * 6, 0);
+      s.add(r);
+      this.rocks.push({ obj: r, base: r.position.y, phase: Math.random() * 6 });
+    }
+
+    // Soft clouds drifting below the island
+    const tex = cloudTexture();
+    for (let i = 0; i < 16; i++) {
+      const c = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, opacity: 0.22 + Math.random() * 0.2, depthWrite: false, color: 0x8b7fc7 }));
+      const a = Math.random() * Math.PI * 2, d = 10 + Math.random() * 55;
+      c.position.set(Math.cos(a) * d + 4, -18 - Math.random() * 14, Math.sin(a) * d);
+      c.scale.set(30 + Math.random() * 30, 12 + Math.random() * 8, 1);
+      s.add(c); this.clouds.push(c);
+    }
+
+    // Swap the stand-in robots for the Blender model
+    for (const st of this.stations.values()) this.rebuildBot(st);
   }
 
   private resize() {
@@ -278,11 +377,12 @@ export class World {
 
   /** A small original robot: capsule body, visor in the agent's colour, antenna light. */
   private buildBot(code: string, color: THREE.Color) {
+    const human = code === "letty" || code === "marvin";
+    if (!human && this.models.bot) return this.modelBot(code, color);
     const bot = new THREE.Group();
     const shell = new THREE.MeshStandardMaterial({ color: 0xe8eaf2, roughness: 0.35, metalness: 0.1 });
     const accent = new THREE.MeshStandardMaterial({ color, roughness: 0.4, emissive: color, emissiveIntensity: 0.25 });
     const visorMat = new THREE.MeshStandardMaterial({ color: 0x0b0d14, emissive: color, emissiveIntensity: 1.4, roughness: 0.2 });
-    const human = code === "letty" || code === "marvin";
 
     const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.42, 0.55, 6, 16), human ? accent : shell);
     torso.position.y = 0.95; bot.add(torso);
@@ -313,24 +413,74 @@ export class World {
       const leg = new THREE.Mesh(new THREE.CapsuleGeometry(0.12, 0.3, 4, 8), accent);
       leg.position.set(side * 0.2, 0.3, 0); bot.add(leg);
     }
+    this.accessorize(bot, code, accent, visorMat);
+    return bot; // front is local −z: facing the desk
+  }
+
+  /** The Blender robot, recoloured for this agent. */
+  private modelBot(code: string, color: THREE.Color) {
+    const bot = new THREE.Group();
+    const model = this.models.bot.clone(true);
+    model.rotation.y = Math.PI; // exported facing +z; the stations expect −z
+    bot.add(model);
+    const accent = new THREE.MeshStandardMaterial({ color, roughness: 0.35, emissive: color, emissiveIntensity: 0.2 });
+    const visorMat = new THREE.MeshStandardMaterial({ color: 0x05060a, emissive: color, emissiveIntensity: 2.2, roughness: 0.08 });
+    model.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (!m.isMesh) return;
+      const name = (m.material as THREE.Material).name;
+      if (name === "Accent") m.material = accent;
+      else if (name === "Visor") m.material = visorMat;
+      else if (name === "Shell") {
+        const mat = (m.material as THREE.MeshStandardMaterial);
+        mat.color.set(0xb9bdcc); mat.envMapIntensity = 0.9;
+      }
+    });
+    const rename: Record<string, string> = { ArmL: "armL", ArmR: "armR", Bulb: "bulb", Head: "head" };
+    for (const [from, to] of Object.entries(rename)) { const o = model.getObjectByName(from); if (o) o.name = to; }
+    this.accessorize(bot, code, accent, visorMat);
+    return bot;
+  }
+
+  private rebuildBot(st: Station) {
+    if (st.trip || st.code === "letty" || st.code === "marvin") return;
+    const previous = st.bot;
+    const fresh = this.buildBot(st.code, st.color);
+    // Keep the labels and status ring; move them onto the new body.
+    for (const child of [...st.bot.children]) {
+      if (child instanceof CSS2DObject || child === st.ring) fresh.add(child);
+    }
+    fresh.position.copy(st.bot.position);
+    fresh.rotation.copy(st.bot.rotation);
+    st.group.remove(st.bot);
+    st.group.add(fresh);
+    st.bot = fresh;
+    st.body = st.body.filter((o) => !isInside(o, previous));
+    fresh.traverse((o) => { if ((o as THREE.Mesh).isMesh) { o.castShadow = true; o.userData.code = st.code; st.body.push(o); } });
+  }
+
+  private accessorize(bot: THREE.Group, code: string, accent: THREE.Material, visorMat: THREE.Material) {
     // Role accessories
     if (code === "top_g") {
       const shades = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.14, 0.05), new THREE.MeshStandardMaterial({ color: 0x050505, metalness: 0.8, roughness: 0.1 }));
       shades.position.set(0, 1.9, -0.42); bot.add(shades);
       const chain = new THREE.Mesh(new THREE.TorusGeometry(0.36, 0.045, 8, 28), new THREE.MeshStandardMaterial({ color: 0xf5c84b, metalness: 1, roughness: 0.25 }));
-      chain.rotation.x = Math.PI / 2 - 0.35; chain.position.set(0, 1.35, -0.06); bot.add(chain);
+      const chainR = this.models.bot ? 0.47 : 0.36;
+      chain.scale.setScalar(chainR / 0.36);
+      chain.rotation.x = Math.PI / 2 - 0.35; chain.position.set(0, this.models.bot ? 1.42 : 1.35, -0.06); bot.add(chain);
       bot.scale.setScalar(1.18);
     } else if (code === "dana") {
       const hat = new THREE.Mesh(new THREE.SphereGeometry(0.46, 20, 10, 0, Math.PI * 2, 0, Math.PI / 2), new THREE.MeshStandardMaterial({ color: 0xfbbf24, roughness: 0.4 }));
-      hat.position.y = 1.95; bot.add(hat);
+      const hy = this.models.bot ? 2.02 : 1.95;
+      hat.position.y = hy; bot.add(hat);
       const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.58, 0.58, 0.04, 24), hat.material);
-      brim.position.y = 1.96; bot.add(brim);
+      brim.position.y = hy + 0.01; bot.add(brim);
     } else if (code === "jordan") {
       const bag = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.35, 0.18), new THREE.MeshStandardMaterial({ color: 0x8b5a2b, roughness: 0.8 }));
       bag.position.set(0.5, 0.75, 0.15); bot.add(bag);
     } else if (code === "quinn") {
       const tie = new THREE.Mesh(new THREE.ConeGeometry(0.08, 0.45, 4), accent);
-      tie.rotation.x = Math.PI; tie.position.set(0, 1.15, -0.42); bot.add(tie);
+      tie.rotation.x = Math.PI; tie.position.set(0, 1.15, this.models.bot ? -0.34 : -0.42); bot.add(tie);
     } else if (code === "hunter") {
       const scope = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.09, 0.35, 12), accent);
       scope.rotation.x = Math.PI / 2; scope.position.set(0.28, 1.95, -0.42); bot.add(scope);
@@ -340,9 +490,8 @@ export class World {
         const ray = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.32, 0.05), visorMat);
         ray.rotation.z = (i / 6) * Math.PI; spark.add(ray);
       }
-      spark.position.y = 2.65; spark.name = "spark"; bot.add(spark);
+      spark.position.y = this.models.bot ? 2.85 : 2.65; spark.name = "spark"; bot.add(spark);
     }
-    return bot; // front is local −z: facing the desk
   }
 
   private addProp(code: string, group: THREE.Group, color: THREE.Color, r: number) {
@@ -602,6 +751,12 @@ export class World {
         armL.rotation.x = working && !walking ? -0.9 + swing : swing;
         armR.rotation.x = working && !walking ? -0.9 - swing : -swing;
       }
+      const head = bot.getObjectByName("head");
+      if (head && this.models.bot) {
+        // Heads glance around when idle and nod along while typing.
+        head.rotation.y = working ? Math.sin(t * 0.7 + st.home.x) * 0.12 : Math.sin(t * 0.45 + st.home.z) * 0.5;
+        head.rotation.x = working ? Math.sin(t * 5) * 0.04 : 0;
+      }
       const bulb = bot.getObjectByName("bulb");
       if (bulb) bulb.visible = !working || Math.sin(t * 8) > -0.3;
       const spark = bot.getObjectByName("spark");
@@ -628,6 +783,10 @@ export class World {
       p.mesh.rotation.y += dt * 5;
       return true;
     });
+
+    for (const tr of this.trees) tr.rotation.z = Math.sin(t * 0.8 + tr.userData.phase) * 0.025;
+    for (const r of this.rocks) { r.obj.position.y = r.base + Math.sin(t * 0.4 + r.phase) * 0.6; r.obj.rotation.y += dt * 0.05; }
+    for (const c of this.clouds) { c.position.x += dt * 0.6; if (c.position.x > 70) c.position.x = -62; }
 
     const mp = this.motes.geometry.attributes.position as THREE.BufferAttribute;
     for (let i = 0; i < mp.count; i++) {
@@ -667,4 +826,25 @@ function clip(g: CanvasRenderingContext2D, s: string, w: number) {
 }
 export function esc(s: string) {
   return s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]!));
+}
+
+function isInside(o: THREE.Object3D, root: THREE.Object3D) {
+  for (let p: THREE.Object3D | null = o; p; p = p.parent) if (p === root) return true;
+  return false;
+}
+
+function cloudTexture() {
+  const c = document.createElement("canvas");
+  c.width = c.height = 128;
+  const g = c.getContext("2d")!;
+  for (let i = 0; i < 7; i++) {
+    const x = 30 + Math.random() * 68, y = 50 + Math.random() * 28, r = 24 + Math.random() * 22;
+    const grad = g.createRadialGradient(x, y, 0, x, y, r);
+    grad.addColorStop(0, "rgba(255,255,255,0.55)");
+    grad.addColorStop(1, "rgba(255,255,255,0)");
+    g.fillStyle = grad; g.fillRect(0, 0, 128, 128);
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
 }

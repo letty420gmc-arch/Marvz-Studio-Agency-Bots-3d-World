@@ -24,6 +24,17 @@ A live 3D world (Three.js) where Letty watches the Marvz Studio squad work: **To
 * **Security:** the world uses only the public anon key. Letty **signs in with her CRM email and password**, so Row Level Security applies exactly as it does in the CRM. The world only reads; it never writes. A signed-out visitor sees bundled sample data (the CRM's own demo export), clearly labelled **DEMO**.
 * **Claude** is not a CRM agent. Its activity is the commits it ships to the repos in `VITE_CLAUDE_REPOS` (every Claude commit carries a `Co-Authored-By: Claude` line), read from GitHub's public API across all branches.
 
+## 3D assets (Blender)
+
+The floating island, robot, trees and rocks are modelled in Blender from code: `blender/build_assets.py`. Materials are named (Shell, Accent, Visor, …) so the app can recolour each robot. To regenerate `public/models/*.glb` (free; no Blender install needed):
+
+```bash
+python3 -m venv .bl && .bl/bin/pip install bpy
+.bl/bin/python blender/build_assets.py public/models
+```
+
+Rendering: ACES tone mapping, soft shadows, studio reflections (RoomEnvironment), multisampled bloom, a gradient night sky, drifting clouds, floating rocks and swaying trees.
+
 ## Run locally
 
 ```bash

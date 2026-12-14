@@ -222,6 +222,7 @@ addEventListener("keydown", (e) => {
 // ---------------------------------------------------------------- boot
 async function boot() {
   world = new World($("#scene"));
+  await world.ready;
   world.onSelect = (code) => { selected = code; renderRoster(); renderDetail(); };
   refreshClaude();
   setInterval(refreshClaude, 10 * 60_000);
