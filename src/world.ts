@@ -21,7 +21,12 @@ const LAYOUT: Record<string, [number, number]> = {
   hunter: [-10.5, 3], jordan: [-6, -8.5], quinn: [6, -8.5], dana: [10.5, 3],
   letty: [-3.6, 10.5], marvin: [3.6, 10.5],
   claude: [29, -9],
+  // The gigs office reuses the ring: Gig Lead at the hub, then Scout → Qualifier → Bidder clockwise.
+  gig_lead: [0, 0], gig_scout: [-10.5, 3], gig_qualifier: [-6, -8.5], gig_bidder: [6, -8.5],
 };
+/** Gig agents borrow the agency station that matches their job (hub, radar, meeting table, mailbox). */
+const ROLE: Record<string, string> = { gig_lead: "top_g", gig_scout: "hunter", gig_qualifier: "quinn", gig_bidder: "jordan" };
+const role = (code: string) => ROLE[code] ?? code;
 const SPARE: [number, number][] = [[-15, -12], [-16, 11], [16, 11], [0, -16]];
 
 interface Station {
@@ -332,7 +337,7 @@ export class World {
     group.position.set(x, 0, z);
     group.userData.code = agent.code;
     this.scene.add(group);
-    const isHub = agent.code === "top_g";
+    const isHub = role(agent.code) === "top_g";
     const r = isHub ? 3.6 : 2.7;
 
     // Hex platform with a glowing rim in the agent's colour
@@ -490,7 +495,8 @@ export class World {
     fresh.traverse((o) => { if ((o as THREE.Mesh).isMesh) { o.castShadow = true; o.userData.code = st.code; st.body.push(o); } });
   }
 
-  private accessorize(bot: THREE.Group, code: string, accent: THREE.Material, visorMat: THREE.Material) {
+  private accessorize(bot: THREE.Group, agentCode: string, accent: THREE.Material, visorMat: THREE.Material) {
+    const code = role(agentCode);
     // Role accessories
     if (code === "top_g") {
       const shades = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.14, 0.05), new THREE.MeshStandardMaterial({ color: 0x050505, metalness: 0.8, roughness: 0.1 }));
@@ -525,7 +531,8 @@ export class World {
     }
   }
 
-  private addProp(code: string, group: THREE.Group, color: THREE.Color, r: number) {
+  private addProp(agentCode: string, group: THREE.Group, color: THREE.Color, r: number) {
+    const code = role(agentCode);
     const glowMat = new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: 0.8, transparent: true, opacity: 0.85 });
     if (code === "hunter") {
       // Radar dish scanning for leads

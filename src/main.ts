@@ -2,10 +2,11 @@ import "./style.css";
 import { World, esc } from "./world";
 import {
   type Activity, type AgentState, type Mode, type Snapshot,
-  CRM_URL, currentSession, deriveStates, duration, kpis,
-  addOffice, currentOffice, emptySnapshot, lastOfficeId, officeLive, offices, removeOffice, setOffice, handoffTarget, liveConfigured, loadClaude, loadDemo, loadLive,
-  signIn, signOut, STATUS_LABEL, subscribeActivity, supabase, timeAgo, verb,
+  crmLink, currentSession, deriveStates, duration, findOffice, kpis,
+  currentOffice, emptySnapshot, lastOfficeId, officeLive, offices, setOffice, handoffTarget, loadClaude, loadDemo, loadLive,
+  signIn, signOut, STATUS_LABEL, subscribeActivity, timeAgo, verb,
 } from "./data";
+import { statsHtml } from "./stats";
 
 const $ = <T extends HTMLElement>(sel: string) => document.querySelector(sel) as T;
 
@@ -17,6 +18,7 @@ let mode: Mode = "demo";
 let selected: string | null = null;
 let unsubscribe: (() => void) | null = null;
 let timers: number[] = [];
+let statsOpen = false;
 
 function render() {
   // Claude builds for the whole studio, so it lives in the main office only.
@@ -26,23 +28,43 @@ function render() {
   renderRoster();
   renderDetail();
   renderFeed();
+  renderStats();
 }
 
 const usd = (n: number) => n >= 1000 ? `$${(n / 1000).toFixed(n >= 10000 ? 0 : 1)}k` : `$${Math.round(n)}`;
 const num = (n: number) => n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n);
 
 function renderKpis() {
-  const k = kpis(snap, states);
-  const chips: [string, string, boolean?][] = [
-    ["Working now", `${k.workingNow}/${states.filter((s) => s.agent.kind === "ai").length}`],
-    ["Actions today", String(k.actionsToday)],
-    ["Pipeline", usd(k.pipelineUsd)],
-    ["Signed this month", usd(k.signedMonthUsd)],
-    ["MRR", usd(k.mrrUsd)],
-    ["Win rate", k.winRate === null ? "–" : `${Math.round(k.winRate * 100)}%`],
-    ["Needs you", String(k.awaitingLetty), k.awaitingLetty > 0],
-  ];
-  setHtml($("#kpis"), chips.map(([l, v, w]) => `<div class="kpi ${w ? "warn" : ""}"><b>${esc(v)}</b><small>${esc(l)}</small></div>`).join(""));
+  setHtml($("#kpis"), kpis(snap, states).map((k) =>
+    `<button class="kpi ${k.warn ? "warn" : ""}" data-stats title="Open the CRM view"><b>${esc(k.value)}</b><small>${esc(k.label)}</small></button>`).join(""));
+}
+
+/** The CRM view overlay: the same tiles, queue, funnel and workload as the CRM's own dashboard. */
+function renderStats() {
+  const el = $("#stats");
+  el.hidden = !statsOpen;
+  $("#stats-btn").setAttribute("aria-pressed", String(statsOpen));
+  if (!statsOpen || !snap) return;
+  const top = el.scrollTop;
+  if (!setHtml(el, statsHtml(snap, states, currentOffice().name))) return;
+  el.scrollTop = top;
+}
+function setStats(open: boolean) { statsOpen = open; $("#detail").classList.toggle("behind", open); syncUrl(); renderStats(); }
+$("#stats").addEventListener("click", (e) => {
+  const t = e.target as HTMLElement;
+  if (t.closest(".x")) { setStats(false); return; }
+  const agent = t.closest<HTMLElement>("[data-agent]")?.dataset.agent;
+  if (agent) { setStats(false); world.select(agent); }
+});
+$("#kpis").addEventListener("click", (e) => { if ((e.target as HTMLElement).closest("[data-stats]")) setStats(!statsOpen); });
+$("#stats-btn").addEventListener("click", () => setStats(!statsOpen));
+
+/** Keep the address bar in step (office, agent, stats) so a view can be shared or opened from the CRM. */
+function syncUrl() {
+  const q = new URLSearchParams({ office: currentOffice().id });
+  if (selected) q.set("agent", selected);
+  if (statsOpen) q.set("view", "stats");
+  history.replaceState(null, "", `${location.pathname}?${q}`);
 }
 
 function bars(daily: number[], color: string) {
@@ -70,7 +92,7 @@ function rhythm(hourly: number[], color: string) {
 }
 
 function renderRoster() {
-  const order = ["top_g", "hunter", "jordan", "quinn", "dana", "claude", "letty", "marvin"];
+  const order = ["top_g", "hunter", "jordan", "quinn", "dana", "gig_lead", "gig_scout", "gig_qualifier", "gig_bidder", "claude", "marvin", "letty"];
   const sorted = [...states].sort((a, b) => idx(order, a.agent.code) - idx(order, b.agent.code));
   const html = !sorted.length ? `<p class="empty-office">No agents here yet. Sign in with this team's CRM account and its agents move in.</p>` : sorted.map((s) => `
     <button class="card ${s.agent.code === selected ? "sel" : ""} st-${s.status}" data-code="${s.agent.code}" style="--c:${s.agent.color}">
@@ -90,8 +112,8 @@ function renderDetail() {
   if (!s) { el.classList.remove("open"); return; }
   const wasOpen = el.classList.contains("open");
   el.classList.add("open");
-  const link = s.agent.code === "claude" ? "" : CRM_URL
-    ? `<a class="crm" href="${esc(CRM_URL)}/activity?agent=${encodeURIComponent(s.agent.code)}" target="_blank" rel="noopener">Open in CRM ↗</a>` : "";
+  const href = s.agent.code === "claude" ? "" : crmLink(`${snap.team === "gigs" ? "/gigs" : "/activity"}?agent=${encodeURIComponent(s.agent.code)}`);
+  const link = href ? `<a class="crm" href="${esc(href)}" target="_blank" rel="noopener">Open ${esc(s.agent.name)} in CRM ↗</a>` : "";
   const html = `
     <header style="--c:${s.agent.color}">
       <span class="avatar big">${esc(s.agent.name.slice(0, 1))}</span>
@@ -120,7 +142,8 @@ function renderDetail() {
   el.querySelector(".x")!.addEventListener("click", () => world.select(null));
 }
 
-const isMain = () => currentOffice().id === offices()[0].id;
+// Claude builds for the whole studio; it lives in the agency office.
+const isMain = () => currentOffice().id === "agency";
 
 function renderFeed() {
   const all = [...snap.activity, ...(isMain() ? claude : [])].sort((a, b) => +new Date(b.created_at) - +new Date(a.created_at)).slice(0, 30);
@@ -140,6 +163,8 @@ function setMode(m: Mode, note = "") {
   mode = m;
   const pill = $("#mode");
   pill.textContent = m === "live" ? "LIVE" : "DEMO";
+  document.body.dataset.mode = m;
+  document.body.dataset.office = currentOffice().id;
   pill.className = `mode ${m}`;
   $("#note").textContent = note;
   $("#auth").textContent = m === "live" ? "Sign out" : officeLive() ? "Sign in" : "";
@@ -200,9 +225,9 @@ function openLogin(err = "") {
   const d = $<HTMLDialogElement>("#login");
   const o = currentOffice();
   $("#login-title").textContent = `Sign in to ${o.name}`;
-  $("#login-sub").textContent = o.id === offices()[0].id
-    ? "Use the same email and password as the CRM. The world only reads what your account can already see."
-    : `Use the CRM account for ${o.name}'s team. This office keeps its own sign-in, so its agents never mix with another team's.`;
+  $("#login-sub").textContent = o.external
+    ? `Use the CRM account for ${o.name}'s team. This office keeps its own sign-in, so its agents never mix with another team's.`
+    : "Use the same email and password as the CRM. One sign-in opens every office your account can see; each office shows only its own team.";
   $("#login-demo").textContent = o.demo ? "Keep watching the demo" : "Not now";
   $("#login-err").textContent = err;
   if (!d.open) d.showModal();
@@ -232,9 +257,8 @@ function renderOfficeMenu() {
   $("#office-name").textContent = currentOffice().name;
   $("#office-menu").innerHTML = list.map((o, i) => `
     <div class="mi ${o.id === currentOffice().id ? "on" : ""}">
-      <button role="menuitem" data-office="${esc(o.id)}"><span class="sw sw${i % 4}"></span>${esc(o.name)}</button>
-      ${o.builtin ? "" : `<button class="rm" data-remove="${esc(o.id)}" aria-label="Remove ${esc(o.name)}">✕</button>`}
-    </div>`).join("") + `<button role="menuitem" class="add" data-add>+ New office for another team</button>`;
+      <button role="menuitem" data-office="${esc(o.id)}"><span class="sw sw${i % 4}"></span>${esc(o.name)}<small>${o.team === "gigs" ? "Gigs in the CRM" : o.external ? "Other CRM" : "Agency in the CRM"}</small></button>
+    </div>`).join("");
 }
 $("#office-btn").addEventListener("click", (e) => {
   e.stopPropagation();
@@ -249,18 +273,7 @@ $("#office-menu").addEventListener("click", async (e) => {
   const t = (e.target as HTMLElement).closest("button") as HTMLButtonElement | null;
   if (!t) return;
   $("#office-menu").hidden = true;
-  if (t.dataset.add !== undefined) {
-    const name = prompt("Name of the team's office (for example, the other account's agency)?")?.trim();
-    if (name) { const o = addOffice(name); await enterOffice(o.id); }
-  } else if (t.dataset.remove) {
-    const o = offices().find((x) => x.id === t.dataset.remove);
-    if (o && confirm(`Remove the office "${o.name}" from this browser? Its CRM data is not touched.`)) {
-      await removeOffice(o.id);
-      if (currentOffice().id === o.id) await enterOffice(offices()[0].id);
-    }
-  } else if (t.dataset.office && t.dataset.office !== currentOffice().id) {
-    await enterOffice(t.dataset.office);
-  }
+  if (t.dataset.office && t.dataset.office !== currentOffice().id) await enterOffice(t.dataset.office);
 });
 
 /** Move into an office: empty the island, load that team (its own session), re-theme the sky. */
@@ -270,14 +283,16 @@ async function enterOffice(id: string) {
   const o = currentOffice();
   world.reset();
   world.setTheme(offices().findIndex((x) => x.id === o.id));
+  $("#roster-title").textContent = o.team === "gigs" ? "Job hunting team" : "The squad";
   selected = null;
   renderOfficeMenu();
   if (officeLive() && await currentSession()) {
-    try { await startLive(); return; }
+    try { await startLive(); syncUrl(); return; }
     catch (err) { if (o.demo) { startDemo("Couldn't load the CRM: " + (err as Error).message); return; } }
   }
   if (o.demo) {
     startDemo(officeLive() ? "Sample data: sign in with your CRM account for live data" : "Sample data");
+    syncUrl();
   } else {
     clearTimers();
     snap = emptySnapshot();
@@ -295,13 +310,18 @@ addEventListener("keydown", (e) => {
 async function boot() {
   world = new World($("#scene"));
   await world.ready;
-  world.onSelect = (code) => { selected = code; renderRoster(); renderDetail(); };
+  world.onSelect = (code) => { selected = code; if (code && statsOpen) setStats(false); renderRoster(); renderDetail(); syncUrl(); };
   refreshClaude();
   setInterval(refreshClaude, 10 * 60_000);
   setInterval(() => snap && render(), 30_000); // statuses age even when nothing happens
 
-  const start = offices().find((o) => o.id === lastOfficeId()) ?? offices()[0];
+  // Links from the CRM open a team's office, an agent and/or the CRM view: ?office=gigs&agent=gig_scout&view=stats
+  const q = new URLSearchParams(location.search);
+  const start = findOffice(q.get("office")) ?? findOffice(lastOfficeId()) ?? offices()[0];
   await enterOffice(start.id);
+  const agent = q.get("agent");
+  if (agent && states.some((s) => s.agent.code === agent)) world.select(agent);
+  if (q.get("view") === "stats") setStats(true);
 }
 boot();
 

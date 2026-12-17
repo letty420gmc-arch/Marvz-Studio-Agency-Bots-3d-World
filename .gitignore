@@ -5,3 +5,6 @@ dist
 .vercel
 .bl
 __pycache__
+dist-e2e
+test-results
+playwright-report

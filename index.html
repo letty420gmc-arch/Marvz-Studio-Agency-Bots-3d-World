@@ -18,12 +18,14 @@
       <div id="office-menu" class="menu" role="menu" hidden></div>
     </div>
     <div id="kpis" class="kpis"></div>
+    <button id="stats-btn" class="ghost stats-btn" aria-pressed="false" title="The CRM's dashboard for this team">CRM view</button>
     <div class="status"><span id="mode" class="mode demo">DEMO</span><span id="note"></span></div>
     <button id="auth" class="ghost" hidden></button>
   </header>
 
-  <aside class="panel" aria-label="Agents"><h2>The squad</h2><div id="roster"></div></aside>
+  <aside class="panel" aria-label="Agents"><h2 id="roster-title">The squad</h2><div id="roster"></div></aside>
   <section id="detail" class="drawer" aria-live="polite"></section>
+  <section id="stats" class="crmview" aria-label="CRM view" hidden></section>
 
   <footer class="feedbar"><h2>Live feed</h2><ul id="feed"></ul></footer>
 
