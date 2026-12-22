@@ -8,8 +8,8 @@ A live 3D world (Three.js) where Letty watches the Marvz Studio squad work: **To
 
 | | |
 |---|---|
-| **Stations** | The pipeline runs clockwise around Top G's hub: Hunter (satellite dish), Jordan (mailbox), Quinn (meeting table), Dana (crates). Marvin (the sole approver) and Letty have desks at the front. Claude has a lab on its own islet, across the bridge. |
-| **Roaming** | Free agents (idle, or done with their last job) walk around the island: they sit on benches, get coffee, look at the sea, visit each other and talk. They go back to their desk when there is work, and stay there while they need help or a decision. Paths go around furniture, trees and other people (`src/nav.ts`). |
+| **Stations** | The pipeline runs clockwise around Top G's hub: Hunter (satellite dish), Jordan (mailbox), Quinn (meeting table), Dana (crates). Marvin (the sole approver) and Letty have desks at the front. Claude has a server rack by the east garden. |
+| **Roaming** | Free agents (idle, or done with their last job) walk around the plaza: they sit on benches and at the chess tables, get coffee, look at the cathedral, visit each other and talk. They go back to their desk when there is work, and stay there while they need help or a decision. Paths go around furniture, trees and other people (`src/nav.ts`). |
 | **Status** | The ring under each character shows its status. Green means working (acted in the last 15 min), blue means active in the last 6 h, grey means idle, red means needs help (an open high or urgent escalation), and amber means waiting on Marvin (batches, gig proposals and escalations for him to decide). A glowing name tag marks anyone who needs attention. |
 | **Monitors** | Each desk screen shows the agent's current status and its last six actions. |
 | **CEO bar** | Agents working now, AI actions today, open pipeline, signed this month, MRR, win rate, and how many things need your decision. |
@@ -46,7 +46,7 @@ Click an agent and write in the box at the bottom of its panel. It stops, faces 
 
 ## CRM view (the CRM's numbers in the world)
 
-**CRM view** in the top bar (or a click on any number in it) opens the team's CRM dashboard over the island, computed with the CRM's own formulas (`src/lib/metrics.ts` in the CRM, mirrored in `src/data.ts`):
+**CRM view** in the top bar (or a click on any number in it) opens the team's CRM dashboard over the plaza, computed with the CRM's own formulas (`src/lib/metrics.ts` in the CRM, mirrored in `src/data.ts`):
 
 - **Marvz Studio:** MRR (billing now and committed), open pipeline, win rate, squad throughput over 14 days, capacity this month, the "needs a human" queue (escalations, batches for Marvin, leads waiting for the manual check, slipping milestones, renewals), the stage funnel, and each agent's workload.
 - **Job Hunting Office:** open gigs, proposals awaiting Marvin, applied, won (with win rate and value), team throughput, the gig board by stage, and each gig agent's workload.
@@ -59,16 +59,21 @@ Every tile and row opens the matching CRM page; an agent row flies the camera to
 - The world's address carries what you are looking at, so any view can be shared or opened from the CRM: `?office=agency|gigs`, `&agent=<code>`, `&view=stats`.
 - In the world, each agent's panel has **Open … in CRM** (the agency activity log, or the Gigs page for the gigs team), and the CRM view links every number back.
 
-## The 3D island
+## The 3D plaza
 
-- `src/scenery.ts`: the island, sea, sky, light, plants and furniture. Sky and clouds are computed, and all reflections come from that sky.
+Plaza 24 de Septiembre in Santa Cruz de la Sierra, Bolivia, with its cathedral, statue, gardens and arcades.
+
+- `src/plaza/`: the square, one builder per part (cathedral, buildings, ground, furniture, flora). `layout.ts` says where everything stands.
+- `src/scenery.ts`: puts the plaza together; sky, sun and models. Sky and clouds are computed once per time of day, and all reflections come from that sky.
+- `src/shadows.ts`: draws the plaza's shadows once and refreshes only those of the characters.
+- `src/paint.ts`: many plain-coloured parts in one draw call (stations, characters).
 - `src/robot.ts`: the characters, built from code with real joints. The legs follow the distance walked, so feet don't slide.
 - `src/nav.ts`: finding a way around.
 - `src/world.ts`: stations, behaviour, camera.
 
-Detail adapts to the device: phones get `medium`, a computer without a graphics card gets `low`, and any device that can't keep up steps down by itself. `?quality=high|medium|low` forces one.
+Detail adapts to the device: phones get `medium`, a computer without a graphics card gets `low`, and any device that can't keep up lowers its resolution by itself, and raises it again when it can. `?quality=high|medium|low` forces one. `node dev/perf.cjs <url>` measures what a frame costs.
 
-Models and textures in `public/world` (3.5 MB) are made by `scripts/assets/build.sh`, which downloads the originals and shrinks them. Furniture, boulders and ground textures: [Poly Haven](https://polyhaven.com), CC0. Trees and bushes: generated with [ez-tree](https://github.com/dgreenheck/ez-tree), MIT. Water ripples: three.js, MIT.
+Models and textures in `public/world` (1.6 MB) are made by `scripts/assets/build.sh`, which downloads the originals and shrinks them: [Poly Haven](https://polyhaven.com), CC0. The script still makes some files the plaza no longer uses (trees, bench, lamp, boulder, sand, water). Everything else is built in code.
 
 ## Run locally
 

@@ -8,11 +8,20 @@ export class Nav {
   private cols: number;
   private rows: number;
   private open: Uint8Array;
+  /** Ground connected to the hub, worked out when first asked for after a change. */
+  private linked: Uint8Array | null = null;
+  // Search state, reused by every search: a cell counts only if its stamp is the current one.
+  private cost: Float32Array;
+  private from: Int32Array;
+  private stamp: Uint32Array;
+  private done: Uint32Array;
+  private run = 0;
 
   constructor(private x0: number, private z0: number, x1: number, z1: number, ground: (x: number, z: number) => boolean) {
     this.cols = Math.ceil((x1 - x0) / CELL);
     this.rows = Math.ceil((z1 - z0) / CELL);
-    this.open = new Uint8Array(this.cols * this.rows);
+    const n = this.cols * this.rows;
+    this.open = new Uint8Array(n); this.cost = new Float32Array(n); this.from = new Int32Array(n); this.stamp = new Uint32Array(n); this.done = new Uint32Array(n);
     for (let r = 0; r < this.rows; r++) for (let c = 0; c < this.cols; c++) {
       const p = this.at(c, r);
       this.open[r * this.cols + c] = ground(p.x, p.z) ? 1 : 0;
@@ -29,6 +38,7 @@ export class Nav {
 
   /** Marks a box (turned by `yaw`) or a circle as something to walk around. */
   block(x: number, z: number, hw: number, hd = hw, yaw = 0, round = false) {
+    this.linked = null;
     const cos = Math.cos(yaw), sin = Math.sin(yaw), reach = Math.hypot(hw, hd) + REACH + CELL;
     const [c0, r0] = this.cell({ x: x - reach, z: z - reach }), [c1, r1] = this.cell({ x: x + reach, z: z + reach });
     for (let r = Math.max(0, r0); r <= Math.min(this.rows - 1, r1); r++) for (let c = Math.max(0, c0); c <= Math.min(this.cols - 1, c1); c++) {
@@ -36,6 +46,21 @@ export class Nav {
       const lx = dx * cos - dz * sin, lz = dx * sin + dz * cos;
       if (round ? Math.hypot(dx, dz) < hw + REACH : Math.abs(lx) < hw + REACH && Math.abs(lz) < hd + REACH) this.open[r * this.cols + c] = 0;
     }
+  }
+
+  /** Can you walk from the middle of the plaza to this point (or right next to it)? */
+  reachable(x: number, z: number) {
+    if (!this.linked) {
+      this.linked = new Uint8Array(this.open.length);
+      const s = this.snap({ x: 0, z: 5 }), todo = s ? [s[1] * this.cols + s[0]] : [];
+      if (s) this.linked[todo[0]] = 1;
+      while (todo.length) {
+        const i = todo.pop()!, c = i % this.cols;
+        for (const j of [c ? i - 1 : -1, c < this.cols - 1 ? i + 1 : -1, i - this.cols, i + this.cols]) if (j >= 0 && j < this.open.length && this.open[j] && !this.linked[j]) { this.linked[j] = 1; todo.push(j); }
+      }
+    }
+    const s = this.snap({ x, z });
+    return !!s && this.linked[s[1] * this.cols + s[0]] === 1;
   }
 
   /** The nearest walkable cell, searching outwards. */
@@ -68,46 +93,48 @@ export class Nav {
     const s = this.snap(a), g = this.snap(b);
     if (!s || !g) return null;
     const { cols, rows, open } = this, start = s[1] * cols + s[0], goal = g[1] * cols + g[0];
-    const cost = new Map<number, number>([[start, 0]]), from = new Map<number, number>();
+    const { cost, from, stamp, done } = this, run = ++this.run;
     const h = (i: number) => Math.hypot((i % cols) - g[0], Math.floor(i / cols) - g[1]);
-    const heap: [number, number][] = [[h(start), start]];
-    const push = (v: [number, number]) => {
-      let i = heap.push(v) - 1;
-      while (i && heap[(i - 1) >> 1][0] > heap[i][0]) { const j = (i - 1) >> 1; [heap[i], heap[j]] = [heap[j], heap[i]]; i = j; }
+    const heap: number[] = [start], rank: number[] = [h(start)]; // a binary heap: cells, and how promising each is
+    const push = (i: number, v: number) => {
+      let k = heap.length; heap.push(i); rank.push(v);
+      while (k) { const j = (k - 1) >> 1; if (rank[j] <= v) break; heap[k] = heap[j]; rank[k] = rank[j]; k = j; }
+      heap[k] = i; rank[k] = v;
     };
     const pop = () => {
-      const top = heap[0], last = heap.pop()!;
-      if (heap.length) {
-        heap[0] = last;
-        for (let i = 0; ;) {
-          let m = i; const l = 2 * i + 1;
-          if (l < heap.length && heap[l][0] < heap[m][0]) m = l;
-          if (l + 1 < heap.length && heap[l + 1][0] < heap[m][0]) m = l + 1;
-          if (m === i) break;
-          [heap[i], heap[m]] = [heap[m], heap[i]]; i = m;
+      const top = heap[0], i = heap.pop()!, v = rank.pop()!, n = heap.length;
+      if (n) {
+        let k = 0;
+        for (;;) {
+          let m = 2 * k + 1; if (m >= n) break;
+          if (m + 1 < n && rank[m + 1] < rank[m]) m++;
+          if (rank[m] >= v) break;
+          heap[k] = heap[m]; rank[k] = rank[m]; k = m;
         }
+        heap[k] = i; rank[k] = v;
       }
       return top;
     };
-    const done = new Uint8Array(cols * rows);
+    cost[start] = 0; from[start] = -1; stamp[start] = run;
     while (heap.length) {
-      const i = pop()[1];
+      const i = pop();
       if (i === goal) break;
-      if (done[i]) continue;
-      done[i] = 1;
+      if (done[i] === run) continue;
+      done[i] = run;
       const c = i % cols, r = Math.floor(i / cols);
       for (let dc = -1; dc <= 1; dc++) for (let dr = -1; dr <= 1; dr++) {
         if (!dc && !dr) continue;
         const nc = c + dc, nr = r + dr, j = nr * cols + nc;
         if (nc < 0 || nr < 0 || nc >= cols || nr >= rows || !open[j]) continue;
         if (dc && dr && (!open[r * cols + nc] || !open[nr * cols + c])) continue; // no cutting corners
-        const w = cost.get(i)! + (dc && dr ? Math.SQRT2 : 1);
-        if (w < (cost.get(j) ?? Infinity)) { cost.set(j, w); from.set(j, i); push([w + h(j), j]); }
+        const w = cost[i] + (dc && dr ? Math.SQRT2 : 1);
+        if (stamp[j] !== run || w < cost[j]) { stamp[j] = run; cost[j] = w; from[j] = i; push(j, w + h(j)); }
       }
     }
-    if (start !== goal && !from.has(goal)) return null;
+    if (stamp[goal] !== run) return null;
     const cells: P2[] = [];
-    for (let i: number | undefined = goal; i !== undefined; i = from.get(i)) cells.unshift(this.at(i % cols, Math.floor(i / cols)));
+    for (let i = goal; i >= 0; i = from[i]) cells.push(this.at(i % cols, Math.floor(i / cols)));
+    cells.reverse();
     // Walk straight wherever nothing is in the way.
     const out: P2[] = [];
     let k = 0;

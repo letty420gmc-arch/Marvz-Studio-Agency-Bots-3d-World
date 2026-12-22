@@ -278,7 +278,7 @@ $("#office-menu").addEventListener("click", async (e) => {
   if (t.dataset.office && t.dataset.office !== currentOffice().id) await enterOffice(t.dataset.office);
 });
 
-/** Move into an office: empty the island, load that team (its own session), re-theme the sky. */
+/** Move into an office: empty the plaza, load that team (its own session), re-theme the sky. */
 async function enterOffice(id: string) {
   clearTimers();
   setOffice(id);

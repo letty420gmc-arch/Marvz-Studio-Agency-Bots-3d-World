@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
-import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
+import { Paint, type Look, look as mat, paintMaterial } from "./paint";
 
 /** What a character is doing with its body. Walking is layered on top whenever it moves. */
 export type Pose = "stand" | "type" | "carry" | "sit" | "talk" | "listen" | "think" | "wave" | "sip";
@@ -8,31 +8,26 @@ export type Pose = "stand" | "type" | "carry" | "sit" | "talk" | "listen" | "thi
 const HIP = 1.02, THIGH = 0.46, SHIN = 0.46;
 const STRIDE = 1.5; // metres covered by one full walk cycle
 
-/** Collects shapes for one moving part and merges them per material, so a whole robot costs few draw calls. */
+/** Collects the shapes of one moving part. All parts end up in one mesh, each following its own joint. */
 class Part {
   node = new THREE.Group();
-  private geo = new Map<THREE.Material, THREE.BufferGeometry[]>();
-  constructor(parent: THREE.Object3D, x = 0, y = 0, z = 0, name = "") { this.node.position.set(x, y, z); this.node.name = name; parent.add(this.node); }
-  add(g: THREE.BufferGeometry, m: THREE.Material, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0, sx = 1, sy = 1, sz = 1) {
-    const plain = g.index ? g.toNonIndexed() : g;
-    plain.applyMatrix4(new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), new THREE.Quaternion().setFromEuler(new THREE.Euler(rx, ry, rz)), new THREE.Vector3(sx, sy, sz)));
-    this.geo.set(m, [...(this.geo.get(m) ?? []), plain]);
+  constructor(private all: Paint, private bones: THREE.Object3D[], parent: THREE.Object3D, x = 0, y = 0, z = 0) { this.node.position.set(x, y, z); parent.add(this.node); this.bone = bones.push(this.node) - 1; }
+  private bone: number;
+  add(g: THREE.BufferGeometry, l: Look, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0, sx = 1, sy = 1, sz = 1) {
+    this.all.add(g, l, new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), new THREE.Quaternion().setFromEuler(new THREE.Euler(rx, ry, rz)), new THREE.Vector3(sx, sy, sz)), this.bone);
     return this;
-  }
-  done() {
-    for (const [m, list] of this.geo) {
-      const mesh = new THREE.Mesh(list.length > 1 ? mergeGeometries(list) : list[0], m);
-      mesh.castShadow = true; mesh.receiveShadow = true;
-      this.node.add(mesh);
-    }
-    return this.node;
   }
 }
 
-const caps = (r: number, l: number) => new THREE.CapsuleGeometry(r, l, 6, 16);
-const ball = (r: number) => new THREE.SphereGeometry(r, 20, 14);
-const cyl = (a: number, b: number, h: number, s = 20) => new THREE.CylinderGeometry(a, b, h, s);
-const box = (w: number, h: number, d: number, r = 0.04) => new RoundedBoxGeometry(w, h, d, 3, Math.min(r, w / 2.01, h / 2.01, d / 2.01));
+/** Roundness of everyone's shapes: 1 on computers, less on phones. */
+let detail = 1;
+export const setDetail = (d: number) => { detail = d; };
+const seg = (n: number) => Math.max(4, Math.round(n * detail));
+
+const caps = (r: number, l: number) => new THREE.CapsuleGeometry(r, l, seg(5), seg(14));
+const ball = (r: number) => new THREE.SphereGeometry(r, seg(20), seg(13));
+const cyl = (a: number, b: number, h: number, s = 20) => new THREE.CylinderGeometry(a, b, h, seg(s));
+const box = (w: number, h: number, d: number, r = 0.04) => new RoundedBoxGeometry(w, h, d, detail < 1 ? 2 : 3, Math.min(r, w / 2.01, h / 2.01, d / 2.01));
 
 export class Character {
   readonly root = new THREE.Group();
@@ -41,7 +36,10 @@ export class Character {
   gaze = 0;
   private j: Record<"pelvis" | "spine" | "head" | "armL" | "armR" | "foreL" | "foreR" | "legL" | "legR" | "shinL" | "shinR" | "footL" | "footR", THREE.Object3D>;
   private eyes: THREE.Object3D;
-  private lights: THREE.MeshStandardMaterial | null = null;
+  private glow = { value: 2.4 };
+  private paint = new Paint();
+  private bones: THREE.Object3D[] = [];
+  private skin: THREE.SkinnedMesh;
   private phase = 0;
   private walk = 0;
   private seed = Math.random() * 100;
@@ -51,31 +49,37 @@ export class Character {
   constructor(look: string, human: boolean, color: THREE.Color) {
     const c = human ? this.person(look, color) : this.robot(look, color);
     this.j = c.joints; this.eyes = c.eyes;
+    // One mesh for the whole body: a character is a single draw call.
+    const skin = this.skin = new THREE.SkinnedMesh(this.paint.build(), paintMaterial(this.glow));
+    skin.bind(new THREE.Skeleton(this.bones as THREE.Bone[], this.bones.map(() => new THREE.Matrix4())), new THREE.Matrix4());
+    skin.castShadow = skin.receiveShadow = true;
+    skin.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 1, 0), 1.5); // roomy enough for every pose
+    this.root.add(skin);
   }
+  private part(parent: THREE.Object3D, x = 0, y = 0, z = 0) { return new Part(this.paint, this.bones, parent, x, y, z); }
 
   private frame() {
-    const pelvis = new Part(this.root, 0, HIP), spine = new Part(pelvis.node, 0, 0.1), head = new Part(spine.node, 0, 0.68);
+    const pelvis = this.part(this.root, 0, HIP), spine = this.part(pelvis.node, 0, 0.1), head = this.part(spine.node, 0, 0.68);
     const limb = (s: number) => {
-      const arm = new Part(spine.node, s * 0.33, 0.5), fore = new Part(arm.node, 0, -0.34);
-      const leg = new Part(pelvis.node, s * 0.14, -0.02), shin = new Part(leg.node, 0, -THIGH), foot = new Part(shin.node, 0, -SHIN);
+      const arm = this.part(spine.node, s * 0.33, 0.5), fore = this.part(arm.node, 0, -0.34);
+      const leg = this.part(pelvis.node, s * 0.14, -0.02), shin = this.part(leg.node, 0, -THIGH), foot = this.part(shin.node, 0, -SHIN);
       return { arm, fore, leg, shin, foot };
     };
     const L = limb(-1), R = limb(1);
-    const all = [pelvis, spine, head, ...Object.values(L), ...Object.values(R)];
     const joints = {
       pelvis: pelvis.node, spine: spine.node, head: head.node, armL: L.arm.node, armR: R.arm.node, foreL: L.fore.node, foreR: R.fore.node,
       legL: L.leg.node, legR: R.leg.node, shinL: L.shin.node, shinR: R.shin.node, footL: L.foot.node, footR: R.foot.node,
     };
-    return { pelvis, spine, head, L, R, all, joints };
+    return { pelvis, spine, head, L, R, joints };
   }
 
   private robot(look: string, color: THREE.Color) {
-    const shell = new THREE.MeshPhysicalMaterial({ color: 0xe9eaec, roughness: 0.38, clearcoat: 0.7, clearcoatRoughness: 0.18 });
-    const paint = new THREE.MeshPhysicalMaterial({ color: color.clone().lerp(new THREE.Color(0x808080), 0.12), roughness: 0.36, metalness: 0.15, clearcoat: 0.8, clearcoatRoughness: 0.15 });
-    const dark = new THREE.MeshStandardMaterial({ color: 0x1d1f23, roughness: 0.75 });
-    const metal = new THREE.MeshStandardMaterial({ color: 0x9a9ea6, roughness: 0.28, metalness: 0.95 });
-    const glass = new THREE.MeshPhysicalMaterial({ color: 0x050608, roughness: 0.06, clearcoat: 1, clearcoatRoughness: 0.03 });
-    const light = this.lights = new THREE.MeshStandardMaterial({ color: 0x0, emissive: color.clone().lerp(new THREE.Color(0xffffff), 0.35), emissiveIntensity: 2.4 });
+    const shell = mat(0xe9eaec, 0.27);
+    const paint = mat(color.clone().lerp(new THREE.Color(0x808080), 0.12), 0.24, 0.15);
+    const dark = mat(0x1d1f23, 0.75);
+    const metal = mat(0x9a9ea6, 0.28, 0.95);
+    const glass = mat(0x050608, 0.05);
+    const light = mat(color.clone().lerp(new THREE.Color(0xffffff), 0.35), 0.6, 0, 1);
     const f = this.frame();
 
     f.pelvis.add(box(0.36, 0.17, 0.25, 0.07), shell, 0, 0, 0).add(cyl(0.11, 0.12, 0.13), dark, 0, 0.11, 0);
@@ -92,7 +96,7 @@ export class Character {
     f.head.add(box(0.37, 0.33, 0.34, 0.14), shell, 0, 0.17, 0)
       .add(box(0.31, 0.2, 0.08, 0.075), glass, 0, 0.175, -0.142)
       .add(cyl(0.065, 0.065, 0.4), paint, 0, 0.17, 0.01, 0, 0, Math.PI / 2).add(cyl(0.035, 0.035, 0.42), metal, 0, 0.17, 0.01, 0, 0, Math.PI / 2);
-    const eyes = new Part(f.head.node, 0, 0.185, -0.184);
+    const eyes = this.part(f.head.node, 0, 0.185, -0.184);
     for (const s of [-1, 1]) eyes.add(caps(0.017, 0.035), light, s * 0.062, 0, 0, 0, 0, 0, 1, 1, 0.35);
     for (const [s, l] of [[-1, f.L], [1, f.R]] as const) {
       l.arm.add(ball(0.092), paint, 0, 0, 0).add(cyl(0.05, 0.05, 0.1), metal, -s * 0.06, 0, 0, 0, 0, Math.PI / 2)
@@ -107,16 +111,14 @@ export class Character {
       l.foot.add(box(0.13, 0.075, 0.3, 0.035), shell, 0, -0.052, -0.05).add(box(0.138, 0.03, 0.31, 0.012), dark, 0, -0.085, -0.05);
     }
     this.accessories(look, f, { paint, dark, metal, light });
-    f.all.forEach((p) => p.done()); eyes.done();
     return { joints: f.joints, eyes: eyes.node };
   }
 
   private person(look: string, color: THREE.Color) {
-    const mat = (c: number, r = 0.8) => new THREE.MeshStandardMaterial({ color: c, roughness: r });
     const her = look === "letty";
     const skin = mat(0xc08a68, 0.55), hair = mat(her ? 0x2a1810 : 0x16151a, 0.45), trousers = mat(her ? 0x23262f : 0x2c3342, 0.9), shoes = mat(her ? 0x3a2a22 : 0xe4e1da, 0.5), lips = mat(0xa05a4e, 0.5), white = mat(0xf3f1ec, 0.35), dark = mat(0x1a1210, 0.2), belt = mat(0x17130f, 0.5);
-    const shirt = new THREE.MeshStandardMaterial({ color: color.clone().lerp(new THREE.Color(0x6a6a6a), 0.3), roughness: 0.92 });
-    const lathe = (pts: [number, number][]) => new THREE.LatheGeometry(new THREE.SplineCurve(pts.map(([r, y]) => new THREE.Vector2(r, y))).getPoints(28), 32);
+    const shirt = mat(color.clone().lerp(new THREE.Color(0x6a6a6a), 0.3), 0.92);
+    const lathe = (pts: [number, number][]) => new THREE.LatheGeometry(new THREE.SplineCurve(pts.map(([r, y]) => new THREE.Vector2(r, y))).getPoints(seg(28)), seg(32));
     const f = this.frame();
     // People are narrower than robots at the shoulders and hips.
     f.L.arm.node.position.x = -0.205; f.R.arm.node.position.x = 0.205; f.L.leg.node.position.x = -0.088; f.R.leg.node.position.x = 0.088;
@@ -133,7 +135,7 @@ export class Character {
     f.head.add(new THREE.SphereGeometry(0.124, 32, 18, 0, Math.PI * 2, 0, Math.PI * 0.56), hair, 0, 0.212, 0.014, 0.36, 0, 0, 0.94, 1.1, 1.1);
     if (her) f.head.add(lathe([[0.004, -0.17], [0.05, -0.165], [0.092, -0.08], [0.108, 0.06], [0.112, 0.18], [0.07, 0.28], [0.004, 0.3]]), hair, 0, 0, 0.052, 0.1, 0, 0, 1.12, 1, 0.74);
     else f.head.add(box(0.19, 0.075, 0.1, 0.035), hair, 0.008, 0.31, -0.06, -0.15, 0, 0.05).add(lathe([[0.03, 0.018], [0.06, 0.03], [0.093, 0.075], [0.1, 0.105]]), hair, 0, -0.002, 0.004, 0.06, 0, 0, 0.92, 1, 1.1);
-    const eyes = new Part(f.head.node, 0, 0.183, -0.111);
+    const eyes = this.part(f.head.node, 0, 0.183, -0.111);
     for (const s of [-1, 1]) eyes.add(ball(0.0135), white, s * 0.041, 0, 0, 0, 0, 0, 1.25, 0.85, 0.5).add(ball(0.0075), dark, s * 0.041, 0, -0.0045);
     for (const [s, l] of [[-1, f.L], [1, f.R]] as const) {
       l.arm.add(ball(0.066), shirt, -s * 0.012, -0.012, 0).add(cyl(0.062, 0.047, 0.34), shirt, 0, -0.17, 0).add(ball(0.047), shirt, 0, -0.34, 0);
@@ -145,12 +147,10 @@ export class Character {
       l.shin.add(cyl(0.066, 0.058, 0.4), trousers, 0, -0.2, 0);
       l.foot.add(box(0.092, 0.07, 0.25, 0.034), shoes, 0, -0.052, -0.045).add(box(0.096, 0.022, 0.256, 0.01), white, 0, -0.088, -0.045);
     }
-    f.all.forEach((p) => p.done()); eyes.done();
     return { joints: f.joints, eyes: eyes.node };
   }
 
-  private accessories(look: string, f: ReturnType<Character["frame"]>, m: Record<"paint" | "dark" | "metal" | "light", THREE.Material>) {
-    const mat = (c: number, r: number, metalness = 0) => new THREE.MeshStandardMaterial({ color: c, roughness: r, metalness });
+  private accessories(look: string, f: ReturnType<Character["frame"]>, m: Record<"paint" | "dark" | "metal" | "light", Look>) {
     if (look === "top_g") {
       const gold = mat(0xe2b04a, 0.22, 1);
       f.spine.add(new THREE.TorusGeometry(0.17, 0.014, 8, 36), gold, 0, 0.5, -0.045, Math.PI / 2 - 0.62).add(cyl(0.035, 0.035, 0.014), gold, 0, 0.385, -0.178, Math.PI / 2);
@@ -215,10 +215,8 @@ export class Character {
     this.blink -= dt;
     if (this.blink < 0) this.blink = 2.2 + Math.random() * 3.6;
     this.eyes.scale.y = this.blink < 0.12 ? 0.12 : 1;
-    if (this.lights) this.lights.emissiveIntensity = this.pose === "think" ? 2.2 + Math.sin(t * 6) * 1.4 : 2.4;
+    this.glow.value = this.pose === "think" ? 2.2 + Math.sin(t * 6) * 1.4 : 2.4;
   }
 
-  dispose() {
-    this.root.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh) { m.geometry.dispose(); (m.material as THREE.Material).dispose(); } });
-  }
+  dispose() { this.skin.geometry.dispose(); this.skin.skeleton.dispose(); (this.skin.material as THREE.Material).dispose(); }
 }

@@ -315,7 +315,7 @@ test.describe("prompting an agent from the world", () => {
   });
 });
 
-test("free robots roam the island, busy ones stay at work, and they keep out of each other's way", async ({ page }) => {
+test("free robots roam the plaza, busy ones stay at work, and they keep out of each other's way", async ({ page }) => {
   await openDemo(page);
   const r = await page.evaluate(() => {
     const w = (window as unknown as { squadWorld: import("../../src/world").World }).squadWorld;
