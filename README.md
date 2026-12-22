@@ -8,20 +8,21 @@ A live 3D world (Three.js) where Letty watches the Marvz Studio squad work: **To
 
 | | |
 |---|---|
-| **Stations** | The pipeline runs clockwise around Top G's hub: Hunter (radar), Jordan (mailbox), Quinn (meeting table), Dana (build blocks). Marvin (the sole approver) and Letty have desks at the front. Claude has a lab on its own island. |
-| **Status** | The ring under each character shows its status. Green means working (acted in the last 15 min), blue means active in the last 6 h, grey means idle, red means needs help (an open high or urgent escalation), and amber means waiting on Marvin (batches, gig proposals and escalations for him to decide). A light beam marks anyone who needs attention. |
+| **Stations** | The pipeline runs clockwise around Top G's hub: Hunter (satellite dish), Jordan (mailbox), Quinn (meeting table), Dana (crates). Marvin (the sole approver) and Letty have desks at the front. Claude has a lab on its own islet, across the bridge. |
+| **Roaming** | Free agents (idle, or done with their last job) walk around the island: they sit on benches, get coffee, look at the sea, visit each other and talk. They go back to their desk when there is work, and stay there while they need help or a decision. Paths go around furniture, trees and other people (`src/nav.ts`). |
+| **Status** | The ring under each character shows its status. Green means working (acted in the last 15 min), blue means active in the last 6 h, grey means idle, red means needs help (an open high or urgent escalation), and amber means waiting on Marvin (batches, gig proposals and escalations for him to decide). A glowing name tag marks anyone who needs attention. |
 | **Monitors** | Each desk screen shows the agent's current status and its last six actions. |
 | **CEO bar** | Agents working now, AI actions today, open pipeline, signed this month, MRR, win rate, and how many things need your decision. |
-| **Deliveries** | When work changes hands (a new lead, a reply, a signed deal, an escalation, a batch for approval), the agent picks up a glowing crate, walks it to the next station and hands it over. |
+| **Deliveries** | When work changes hands (a new lead, a reply, a signed deal, an escalation, a batch for approval), the agent picks up a parcel, walks it to the next station and hands it over. |
 | **Per-agent detail** | How long the agent has been on its current run of work, results for its role, its last 7 days of activity, **when it works** (a 24-hour heatmap from the last 2 weeks with its busiest window), **up next** (Dana's milestones and renewals, Jordan's batches and queues, Top G's escalations, Marvin's approvals, the gig queues) and recent work. |
 | **Tokens** | The CRM doesn't record token use today, and the activity log is written by the CRM's own functions, so this needs a small CRM change: have the RPCs store `tokens` (or `usage.total_tokens`, or `usage.input_tokens` + `usage.output_tokens`) in `activity_log.payload`. The world already adds those up per agent for today and this week. Until then the panel says "not reported yet" rather than guessing. |
-| **Live events** | When an agent writes to the CRM, its character hops and a speech bubble says what it did. Hand-offs fly a glowing packet to the next station: a new lead goes to Jordan, a reply to Quinn, a signed deal to Dana, an escalation to Top G, and a batch to Marvin. In the Job Hunting Office a new gig goes to the Qualifier, a qualified gig to the Bidder, a proposal to Marvin, and an approval back to the Bidder. |
+| **Live events** | When an agent writes to the CRM, its character waves and a speech bubble says what it did. Hand-offs are carried to the next station: a new lead goes to Jordan, a reply to Quinn, a signed deal to Dana, an escalation to Top G, and a batch to Marvin. In the Job Hunting Office a new gig goes to the Qualifier, a qualified gig to the Bidder, a proposal to Marvin, and an approval back to the Bidder. |
 | **Panels** | The squad roster is on the left. Click a card or a character to fly to it and open its detail panel, with stats, recent work and an "Open in CRM" link. The live feed runs along the bottom. On a phone the roster becomes a strip and the detail panel opens as a bottom sheet. |
 
 ## Where the data comes from
 
 * **Grokbot agents and humans:** Squad CRM's Supabase project. The world reads `agents`, `activity_log`, `escalations`, `approval_batches`, `leads` and `projects`. It **streams new `activity_log` rows over Supabase Realtime** (the CRM already publishes that table) and refreshes the rest every minute.
-* **Security:** the world uses only the public anon key. Letty **signs in with her CRM email and password**, so Row Level Security applies exactly as it does in the CRM. The world only reads; it never writes. A signed-out visitor sees bundled sample data, clearly labelled **DEMO**.
+* **Security:** the world uses only the public anon key. Letty **signs in with her CRM email and password**, so Row Level Security applies exactly as it does in the CRM. The world changes nothing in the CRM except the prompts an owner sends (through the CRM's own `ask_agent` function). A signed-out visitor sees bundled sample data, clearly labelled **DEMO**.
 * **Claude** is not a CRM agent. Its activity is the commits it ships to the repos in `VITE_CLAUDE_REPOS` (every Claude commit carries a `Co-Authored-By: Claude` line), read from GitHub's public API across all branches.
 
 ## Offices (one world per team)
@@ -31,9 +32,17 @@ Squad CRM keeps its teams apart in the database (`agents.team` and Row Level Sec
 - **Marvz Studio**: the agency squad (Top G, Hunter, Jordan, Quinn, Dana), Claude, Marvin and Letty. Same numbers as the CRM's **Agency** workspace.
 - **Job Hunting Office**: the gigs team (Gig Lead, Scout, Qualifier, Bidder) with Marvin and Letty. Same numbers as the CRM's **Gigs** workspace. The gig agents use the same stations as their agency counterparts (hub, radar, meeting table, mailbox).
 
-One sign-in opens both offices, and each shows only what that account may read: Letty and Marvin see both teams, a team's own agents see only their team, and the CRM refuses everything else. Each office has its own sky colour. Signed out, each office shows clearly labelled **DEMO** data (the agency's comes from the CRM's demo export; the gigs sample is a small hand-made set in `src/demo-gigs.ts`).
+One sign-in opens both offices, and each shows only what that account may read: Letty and Marvin see both teams, a team's own agents see only their team, and the CRM refuses everything else. Each office has its own time of day. Signed out, each office shows clearly labelled **DEMO** data (the agency's comes from the CRM's demo export; the gigs sample is a small hand-made set in `src/demo-gigs.ts`).
 
 A team on a different CRM (another Supabase project) can be added with `VITE_OFFICES`, a JSON list such as `[{"id":"team2","name":"Team 2","team":"agency","url":"https://….supabase.co","key":"<anon key>","crm":"https://team2-crm.vercel.app"}]`. Those offices keep their own sign-in.
+
+## Prompting an agent
+
+Click an agent and write in the box at the bottom of its panel. It stops, faces you, thinks, and says the start of its answer; the whole answer is in the **Chat** tab. Conversations are the same ones as on the CRM's **Ask** page, so you can start here and continue there.
+
+- **Answer with** picks one of your AI connections (an API key, or your Claude or ChatGPT plan through the plan bridge) or the bot itself through team chat. **Connect AI** opens the CRM's Connections page, where keys and plans are added. The world never sees a key.
+- Only the two owners can prompt agents; the database enforces it. Everyone else sees the panel without the box.
+- It needs the CRM's `ask_agents` migration and the `squad-ai` Edge Function (see the CRM's README). Until those are live, the Chat tab says so.
 
 ## CRM view (the CRM's numbers in the world)
 
@@ -50,16 +59,16 @@ Every tile and row opens the matching CRM page; an agent row flies the camera to
 - The world's address carries what you are looking at, so any view can be shared or opened from the CRM: `?office=agency|gigs`, `&agent=<code>`, `&view=stats`.
 - In the world, each agent's panel has **Open … in CRM** (the agency activity log, or the Gigs page for the gigs team), and the CRM view links every number back.
 
-## 3D assets (Blender)
+## The 3D island
 
-The floating island, robot, trees and rocks are modelled in Blender from code: `blender/build_assets.py`. Materials are named (Shell, Accent, Visor, …) so the app can recolour each robot. To regenerate `public/models/*.glb` (free; no Blender install needed):
+- `src/scenery.ts`: the island, sea, sky, light, plants and furniture. Sky and clouds are computed, and all reflections come from that sky.
+- `src/robot.ts`: the characters, built from code with real joints. The legs follow the distance walked, so feet don't slide.
+- `src/nav.ts`: finding a way around.
+- `src/world.ts`: stations, behaviour, camera.
 
-```bash
-python3 -m venv .bl && .bl/bin/pip install bpy
-.bl/bin/python blender/build_assets.py public/models
-```
+Detail adapts to the device: phones get `medium`, a computer without a graphics card gets `low`, and any device that can't keep up steps down by itself. `?quality=high|medium|low` forces one.
 
-Rendering: ACES tone mapping, soft shadows, studio reflections (RoomEnvironment), multisampled bloom, a gradient night sky, drifting clouds, floating rocks and swaying trees.
+Models and textures in `public/world` (3.5 MB) are made by `scripts/assets/build.sh`, which downloads the originals and shrinks them. Furniture, boulders and ground textures: [Poly Haven](https://polyhaven.com), CC0. Trees and bushes: generated with [ez-tree](https://github.com/dgreenheck/ez-tree), MIT. Water ripples: three.js, MIT.
 
 ## Run locally
 
@@ -86,7 +95,7 @@ The CRM links here through `NEXT_PUBLIC_WORLD_URL` (default `https://squad-world
 
 ```bash
 npm run build
-npm run test:e2e      # Playwright: both offices, the CRM view, deep links, live mode against a mocked CRM, phone layout
+npm run test:e2e      # Playwright: both offices, the CRM view, deep links, live mode and prompting against a mocked CRM, roaming, phone layout
 ```
 
 `npm run build-demo -- <path to the CRM's src/lib/demo/data.json>` refreshes the bundled sample data from the CRM's demo export.

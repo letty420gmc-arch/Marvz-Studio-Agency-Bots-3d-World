@@ -7,10 +7,12 @@ import {
   signIn, signOut, STATUS_LABEL, subscribeActivity, timeAgo, verb,
 } from "./data";
 import { statsHtml } from "./stats";
+import { AskPanel } from "./ask";
 
 const $ = <T extends HTMLElement>(sel: string) => document.querySelector(sel) as T;
 
 let world: World;
+let ask: AskPanel;
 let snap: Snapshot;
 let claude: Activity[] = [];
 let states: AgentState[] = [];
@@ -107,19 +109,21 @@ function renderRoster() {
 }
 
 function renderDetail() {
-  const el = $("#detail");
+  const el = $("#detail"), body = $("#detail-body");
   const s = states.find((x) => x.agent.code === selected);
-  if (!s) { el.classList.remove("open"); return; }
+  if (!s) { el.classList.remove("open"); ask.show(null, mode === "live"); return; }
   const wasOpen = el.classList.contains("open");
   el.classList.add("open");
   const href = s.agent.code === "claude" ? "" : crmLink(`${snap.team === "gigs" ? "/gigs" : "/activity"}?agent=${encodeURIComponent(s.agent.code)}`);
   const link = href ? `<a class="crm" href="${esc(href)}" target="_blank" rel="noopener">Open ${esc(s.agent.name)} in CRM ↗</a>` : "";
-  const html = `
+  if (setHtml($("#detail-head"), `
     <header style="--c:${s.agent.color}">
       <span class="avatar big">${esc(s.agent.name.slice(0, 1))}</span>
       <div><h2>${esc(s.agent.name)}</h2><p>${esc(s.agent.title)} · ${s.agent.kind === "ai" ? "AI agent" : "Human"}</p></div>
       <button class="x" aria-label="Close">✕</button>
-    </header>
+    </header>`)) $("#detail-head .x").addEventListener("click", () => world.select(null));
+  ask.show(s.agent, mode === "live");
+  const html = `
     <div class="now st-${s.status}"><span class="pill">${esc(STATUS_LABEL[s.status])}</span><p>${esc(s.statusText)}</p>
       <small>${s.onTaskSince ? `On this run of work for <b>${duration(s.onTaskSince)}</b> · ` : ""}${s.last ? `Last action ${timeAgo(s.last.created_at)}` : "No actions yet"}</small></div>
     ${s.agent.description ? `<p class="desc">${esc(s.agent.description)}</p>` : ""}
@@ -136,10 +140,8 @@ function renderDetail() {
       <li><span>${esc(verb(a.action))}</span><p>${esc(a.summary)}</p><time>${timeAgo(a.created_at)}</time></li>`).join("")
       : `<li class="empty">Nothing in the last two weeks.</li>`}</ol>
     ${link}`;
-  const top = el.scrollTop;
-  if (!setHtml(el, html)) return;
-  if (wasOpen) el.scrollTop = top;
-  el.querySelector(".x")!.addEventListener("click", () => world.select(null));
+  const top = body.scrollTop;
+  if (setHtml(body, html) && wasOpen) body.scrollTop = top;
 }
 
 // Claude builds for the whole studio; it lives in the agency office.
@@ -247,7 +249,7 @@ $("#login-form").addEventListener("submit", async (e) => {
 });
 $("#login-demo").addEventListener("click", () => $<HTMLDialogElement>("#login").close());
 $("#auth").addEventListener("click", async () => {
-  if (mode === "live") { await signOut(); await enterOffice(currentOffice().id); }
+  if (mode === "live") { await signOut(); ask.reset(); await enterOffice(currentOffice().id); }
   else openLogin();
 });
 
@@ -282,6 +284,7 @@ async function enterOffice(id: string) {
   setOffice(id);
   const o = currentOffice();
   world.reset();
+  ask.reset();
   world.setTheme(offices().findIndex((x) => x.id === o.id));
   $("#roster-title").textContent = o.team === "gigs" ? "Job hunting team" : "The squad";
   selected = null;
@@ -303,13 +306,19 @@ async function enterOffice(id: string) {
   if (officeLive()) openLogin();
 }
 addEventListener("keydown", (e) => {
-  if (e.key === "Escape" && selected) world.select(null);
+  if (e.key === "Escape" && selected && !$<HTMLDialogElement>("#login").open) world.select(null);
 });
 
 // ---------------------------------------------------------------- boot
 async function boot() {
   world = new World($("#scene"));
-  await world.ready;
+  (window as unknown as { squadWorld: World }).squadWorld = world; // for tests and the browser console
+  ask = new AskPanel({
+    signIn: () => openLogin(),
+    attend: (code) => world.attend(code),
+    think: (code, on) => world.think(code, on),
+    say: (code, text) => world.say(code, text),
+  });
   world.onSelect = (code) => { selected = code; if (code && statsOpen) setStats(false); renderRoster(); renderDetail(); syncUrl(); };
   refreshClaude();
   setInterval(refreshClaude, 10 * 60_000);

@@ -24,7 +24,22 @@
   </header>
 
   <aside class="panel" aria-label="Agents"><h2 id="roster-title">The squad</h2><div id="roster"></div></aside>
-  <section id="detail" class="drawer" aria-live="polite"></section>
+  <section id="detail" class="drawer" aria-label="Agent">
+    <div id="detail-head"></div>
+    <div id="tabs" class="tabs" role="tablist"><button role="tab" data-tab="work">Work</button><button role="tab" data-tab="chat">Chat</button></div>
+    <div id="detail-body" role="tabpanel"></div>
+    <div id="chat" role="tabpanel" aria-live="polite" hidden></div>
+    <form id="ask" class="ask">
+      <textarea id="ask-text" rows="2" maxlength="8000" aria-label="Message"></textarea>
+      <div class="ask-row">
+        <select id="ask-via" aria-label="Answer with"></select>
+        <a id="ask-connect" class="ghost" target="_blank" rel="noopener" title="Add API keys or a paid plan in the CRM">Connect AI</a>
+        <button type="submit" aria-label="Send">Send</button>
+      </div>
+      <p id="ask-err" class="err" role="alert"></p>
+    </form>
+    <button id="ask-signin" class="ask-signin" hidden></button>
+  </section>
   <section id="stats" class="crmview" aria-label="CRM view" hidden></section>
 
   <footer class="feedbar"><h2>Live feed</h2><ul id="feed"></ul></footer>
@@ -32,7 +47,7 @@
   <dialog id="login">
     <form id="login-form" method="dialog">
       <h2 id="login-title">Sign in to Squad CRM</h2>
-      <p id="login-sub">Use the same email and password as the CRM. The world only reads what your account can already see.</p>
+      <p id="login-sub">Use the same email and password as the CRM. You see what your account can already see there.</p>
       <label>Email<input name="email" type="email" autocomplete="username" required /></label>
       <label>Password<input name="password" type="password" autocomplete="current-password" required /></label>
       <p id="login-err" class="err"></p>

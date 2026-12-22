@@ -225,6 +225,124 @@ test.describe("live mode (signed in, against a fake CRM)", () => {
   });
 });
 
+test.describe("prompting an agent from the world", () => {
+  async function open(page: Page, agent: string, opts: Parameters<typeof fakeCrm>[1] = {}, office = "agency") {
+    const crm = await fakeCrm(page, opts);
+    await page.goto(`/?office=${office}`);
+    await signIn(page);
+    await expect(page.locator("#mode")).toHaveText("LIVE");
+    await page.locator(`#roster .card[data-code="${agent}"]`).click();
+    return crm;
+  }
+  const doing = (page: Page, code: string) => page.evaluate((c) => (window as unknown as { squadWorld: import("../../src/world").World }).squadWorld.whereabouts().find((a) => a.code === c)!, code);
+
+  test("an owner asks with a connected key; the robot thinks, then answers", async ({ page }) => {
+    const errors = watchErrors(page);
+    const crm = await open(page, "hunter");
+    await expect(page.locator("#ask-via")).toHaveValue("k1");
+    await expect(page.locator("#ask-connect")).toHaveAttribute("href", `${CRM_APP}/connections`);
+    await expect(page.locator("#ask button[type=submit]")).toBeDisabled();
+    await page.fill("#ask-text", "Who should we call first?");
+    await page.keyboard.press("Enter");
+    await expect(page.locator("#chat .me")).toHaveText("Who should we call first?");
+    await expect(page.locator("#chat .reply")).toContainText("Hunter is thinking");
+    await expect(page.locator("#ask-text")).toHaveValue("");
+    expect(crm.asked).toEqual([{ p_agent: "hunter", p_prompt: "Who should we call first?", p_route: "ai", p_connection: "k1", p_source: "world" }]);
+    await expect.poll(() => crm.runs).toEqual([{ action: "run", prompt: "q1" }]);
+    await expect.poll(async () => (await doing(page, "hunter")).pose).toBe("think");
+    await expect(page.locator(".bubble.show", { hasText: "Thinking" })).toHaveCount(1);
+
+    crm.answer({ status: "done", answer: "Call **Panadería Test** <img src=x onerror=alert(1)>\n```\nSQ-901\n```", model: "test-model" });
+    await expect(page.locator("#chat .reply strong")).toHaveText("Panadería Test");
+    await expect(page.locator("#chat .reply pre")).toHaveText("SQ-901");
+    await expect(page.locator("#chat .reply")).toContainText("<img src=x"); // shown as text, never run
+    await expect(page.locator(".bubble.show", { hasText: "Call Panadería Test" })).toHaveCount(1);
+    await expect.poll(async () => (await doing(page, "hunter")).pose).not.toBe("think");
+    // the panel's own refresh must not disturb the conversation
+    await page.locator('#tabs [data-tab="work"]').click();
+    await expect(page.locator("#detail-body h3").first()).toHaveText("Results");
+    await page.locator('#tabs [data-tab="chat"]').click();
+    await expect(page.locator("#chat .me")).toHaveCount(1);
+    expect(errors).toEqual([]);
+  });
+
+  test("a paid plan waits for its bridge, team chat reaches the bot itself, and failures say why", async ({ page }) => {
+    const crm = await open(page, "gig_scout", {
+      runError: "Your key was refused.",
+      connections: [
+        { id: "off", kind: "plan", label: "Laptop plan", model: null, is_default: true, bridge_seen_at: new Date(Date.now() - 3600_000).toISOString() },
+        { id: "on", kind: "plan", label: "Claude plan", model: null, is_default: false, bridge_seen_at: new Date().toISOString() },
+        { id: "key", kind: "api_key", label: "Key", model: "m", is_default: false, bridge_seen_at: null },
+      ],
+    }, "gigs");
+    const via = page.locator("#ask-via");
+    await expect(via).toHaveValue("on"); // the default's bridge is off, so the first one that works
+    await expect(via.locator('option[value="off"]')).toBeDisabled();
+    await page.fill("#ask-text", "One"); await page.keyboard.press("Enter");
+    await expect(page.locator("#chat .me")).toHaveCount(1);
+    expect(crm.runs).toEqual([]);
+    await via.selectOption("chat");
+    await page.fill("#ask-text", "Two"); await page.keyboard.press("Enter");
+    await expect(page.locator("#chat .reply").last()).toContainText("Posted in team chat");
+    expect(crm.asked[1]).toMatchObject({ p_route: "chat", p_connection: null });
+    await via.selectOption("key");
+    await page.fill("#ask-text", "Three"); await page.keyboard.press("Enter");
+    await expect(page.locator("#chat .reply.bad")).toContainText("Your key was refused.");
+  });
+
+  test("only the owners get the composer, and people are not prompted", async ({ page }) => {
+    await open(page, "jordan", { account: "agency" });
+    await expect(page.locator("#detail h2")).toHaveText("Jordan");
+    await expect(page.locator("#ask")).toBeHidden();
+    await expect(page.locator("#tabs")).toBeHidden();
+    await page.locator('#roster .card[data-code="marvin"]').click();
+    await expect(page.locator("#detail h2")).toHaveText("Marvin");
+    await expect(page.locator("#ask")).toBeHidden();
+  });
+
+  test("before the CRM update is live the chat says so instead of failing", async ({ page }) => {
+    await open(page, "hunter", { noAsk: true });
+    await page.locator('#tabs [data-tab="chat"]').click();
+    await expect(page.locator("#chat")).toContainText("isn't switched on in the CRM yet");
+    await expect(page.locator("#ask")).toBeHidden();
+  });
+
+  test("signed out, the panel offers to sign in", async ({ page }) => {
+    await openDemo(page, "?agent=hunter");
+    await expect(page.locator("#ask")).toBeHidden();
+    await page.locator("#ask-signin").click();
+    await expect(page.locator("#login")).toBeVisible();
+  });
+});
+
+test("free robots roam the island, busy ones stay at work, and they keep out of each other's way", async ({ page }) => {
+  await openDemo(page);
+  const r = await page.evaluate(() => {
+    const w = (window as unknown as { squadWorld: import("../../src/world").World }).squadWorld;
+    const seen: Record<string, { walked: number; doing: string[] }> = {};
+    let now = performance.now(), before = w.whereabouts(), close = 0;
+    const steps = 15 * 60 * 20; // a quarter of an hour, 20 steps a second
+    for (let i = 0; i < steps; i++) {
+      w.step(0.05, now += 50);
+      const all = w.whereabouts();
+      all.forEach((a, k) => {
+        const s = seen[a.code] ??= { walked: 0, doing: [] };
+        s.walked += Math.hypot(a.x - before[k].x, a.z - before[k].z);
+        if (!s.doing.includes(a.doing)) s.doing.push(a.doing);
+        for (const b of all.slice(k + 1)) if (Math.hypot(a.x - b.x, a.z - b.z) < 0.4) close++;
+      });
+      before = all;
+    }
+    return { seen, close, steps };
+  });
+  for (const code of ["top_g", "letty", "claude"]) { // idle in the sample data
+    expect(r.seen[code].walked, code).toBeGreaterThan(150);
+    expect(r.seen[code].doing.length, code).toBeGreaterThan(2);
+  }
+  for (const code of ["marvin", "dana"]) expect(r.seen[code].doing, code).toEqual(["desk"]); // waiting / needs help: they only leave to deliver something
+  expect(r.close / r.steps).toBeLessThan(0.02);
+});
+
 test("phone layout: roster strip, CRM view fits the screen", async ({ page }) => {
   test.skip(!phone(page), "phone only");
   await openDemo(page);

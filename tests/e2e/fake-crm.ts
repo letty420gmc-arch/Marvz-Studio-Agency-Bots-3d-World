@@ -78,13 +78,20 @@ function jwt(sub: string) {
 
 export interface FakeCrm {
   requests: URL[];
+  /** Everything the world sent to prompt an agent: ask_agent arguments and squad-ai calls. */
+  asked: Row[];
+  runs: Row[];
+  /** Finish the latest question, as squad-ai (or the plan bridge) would. */
+  answer(patch: Row): void;
   /** Push a new activity_log row over realtime, as Postgres would after an insert. */
   push(row: Row): Promise<void>;
 }
 
-export async function fakeCrm(page: Page, opts: { account?: Account; password?: string } = {}): Promise<FakeCrm> {
+export async function fakeCrm(page: Page, opts: { account?: Account; password?: string; connections?: Row[]; noAsk?: boolean; runError?: string } = {}): Promise<FakeCrm> {
   const account = opts.account ?? "owner";
   const requests: URL[] = [];
+  const asked: Row[] = [], runs: Row[] = [], prompts: Row[] = [];
+  const connections = opts.connections ?? [{ id: "k1", kind: "api_key", label: "My Claude key", model: "test-model", is_default: true, bridge_seen_at: null }];
   const sockets: { ws: WebSocketRoute; topic: string; id: number }[] = [];
 
   await page.route("https://api.github.com/**", (r) => r.fulfill({ json: [] }));
@@ -107,11 +114,26 @@ export async function fakeCrm(page: Page, opts: { account?: Account; password?: 
     requests.push(url);
     const table = url.pathname.split("/").pop()!;
     const team = url.searchParams.get("team");
+    if (opts.noAsk && ["ai_connections", "agent_prompts", "ask_agent"].includes(table)) {
+      return r.fulfill({ status: 404, json: { code: "PGRST205", message: "Could not find the table in the schema cache" } });
+    }
+    if (table === "ask_agent") {
+      const b = r.request().postDataJSON() as Row;
+      asked.push(b);
+      const row = { id: `q${prompts.length + 1}`, agent_code: b.p_agent, route: b.p_route, source: b.p_source, prompt: b.p_prompt, status: "queued", answer: null, error: null, model: null, created_at: new Date().toISOString() };
+      prompts.push(row);
+      return r.fulfill({ json: { ...row, kind: connections.find((c) => c.id === b.p_connection)?.kind ?? null } });
+    }
     const agencyOk = account !== "gigs";
     const gigsOk = account !== "agency";
     const json = ((): Row[] => {
       switch (table) {
-        case "agents": return agentsFor(account);
+        case "agents": return url.searchParams.has("auth_user_id") ? [{ code: account === "owner" ? "letty" : account === "agency" ? "hunter" : "gig_scout" }] : agentsFor(account);
+        case "ai_connections": return connections;
+        case "agent_prompts": {
+          const agent = url.searchParams.get("agent_code"), ids = url.searchParams.get("id");
+          return prompts.filter((p) => (!agent || agent === `eq.${p.agent_code}`) && (!ids || ids.includes(p.id as string))).reverse();
+        }
         case "activity_log": return LIVE.activity
           .filter((a) => (a.team === "agency" ? agencyOk : gigsOk) && (!team || team === `eq.${a.team}`))
           .slice().reverse();
@@ -134,6 +156,13 @@ export async function fakeCrm(page: Page, opts: { account?: Account; password?: 
     return r.fulfill({ json });
   });
 
+  await page.route(`${CRM}/functions/v1/squad-ai`, async (r) => {
+    if (r.request().method() === "OPTIONS") return r.fulfill({ status: 204, headers: { "access-control-allow-origin": "*", "access-control-allow-headers": "*" } });
+    runs.push(r.request().postDataJSON() as Row);
+    const headers = { "access-control-allow-origin": "*" };
+    return opts.runError ? r.fulfill({ status: 400, headers, json: { error: opts.runError } }) : r.fulfill({ status: 202, headers, json: { ok: true } });
+  });
+
   // Realtime (Phoenix protocol, JSON frames [join_ref, ref, topic, event, payload])
   await page.routeWebSocket(/crm-e2e\.supabase\.co\/realtime/, (ws) => {
     ws.onMessage((raw) => {
@@ -149,7 +178,8 @@ export async function fakeCrm(page: Page, opts: { account?: Account; password?: 
   });
 
   return {
-    requests,
+    requests, asked, runs,
+    answer(patch) { Object.assign(prompts[prompts.length - 1], patch); },
     async push(row: Row) {
       for (const s of sockets) {
         s.ws.send(JSON.stringify([null, null, s.topic, "postgres_changes", {

@@ -1,0 +1,4 @@
+// Resizes and grades the ground textures into out/tex.
+import {createRequire} from "node:module"; const sharp=createRequire(process.cwd()+"/tools/x.js")("sharp"); import {readdirSync,mkdirSync} from "node:fs"; mkdirSync("out/tex",{recursive:true});
+const N={leafy_grass:"grass",concrete_pavers:"pavers",wood_floor_deck:"deck",coast_sand_01:"sand"};
+for(const f of readdirSync("raw/tex")){let o=f.replace(".jpg","");for(const k in N)o=o.replace(k,N[k]);const s=o==="water"?512:/_diff/.test(o)?1024:512;let im=sharp("raw/tex/"+f).resize(s,s);const T={deck_diff:{saturation:.42,brightness:1.75,hue:8},sand_diff:{saturation:1.05,brightness:1.75},pavers_diff:{brightness:1.7,saturation:.8},grass_diff:{saturation:1.15,hue:14,brightness:.95}}[o];if(T)im=im.modulate(T);await im.webp({quality:/_nor|water/.test(o)?82:72}).toFile(`out/tex/${o}.webp`);}

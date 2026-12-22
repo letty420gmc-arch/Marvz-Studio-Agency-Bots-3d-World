@@ -1,0 +1,241 @@
+/**
+ * Prompting an agent from its panel. Same tables, functions and rules as the CRM's Ask page
+ * (src/lib/ask.ts there), so a conversation started here continues in the CRM and back.
+ */
+import { type Agent, crmLink, currentOffice, isMainCrm, supabase, timeAgo } from "./data";
+import { esc } from "./world";
+
+interface Connection {
+  id: string; kind: "api_key" | "plan"; label: string; model: string | null; is_default: boolean; bridge_seen_at: string | null;
+}
+interface Prompt {
+  id: string; agent_code: string; route: "ai" | "chat"; prompt: string; status: "queued" | "running" | "done" | "error";
+  answer: string | null; error: string | null; model: string | null; created_at: string;
+}
+export interface AskHooks {
+  signIn(): void;
+  attend(code: string | null): void;
+  think(code: string, on: boolean): void;
+  say(code: string, text: string): void;
+}
+
+const $ = <T extends HTMLElement>(sel: string) => document.querySelector(sel) as T;
+const IDEAS = {
+  agency: ["What did you do today?", "What is blocking you right now?", "What should we do next, and why?"],
+  gigs: ["Which gigs should we go for first?", "What is blocking you right now?", "What did you do today?"],
+};
+/** The plan bridge checks in every few seconds; two silent minutes means it is off. */
+const usable = (c: Connection) => c.kind === "api_key" || (!!c.bridge_seen_at && Date.now() - +new Date(c.bridge_seen_at) < 120_000);
+const waiting = (p: Prompt) => (p.status === "queued" || p.status === "running") && Date.now() - +new Date(p.created_at) < (p.route === "chat" ? 864e5 : 12 * 60_000);
+/** The database hasn't been given the ask tables yet. */
+const notSetUp = (e: { code?: string; message: string }) => e.code === "42P01" || e.code === "PGRST205" || e.code === "PGRST202";
+
+export class AskPanel {
+  private agent: Agent | null = null;
+  private live = false;
+  /** Whether this account may prompt agents: only the two owners can. Unknown until asked. */
+  private owner: boolean | null = null;
+  private ready = true;
+  private connections: Connection[] = [];
+  private via = "";
+  private threads = new Map<string, Prompt[]>();
+  private drafts = new Map<string, string>();
+  private tab: "work" | "chat" = "work";
+  private sending = false;
+  private poll = 0;
+  private refreshed = 0;
+  /** Goes up on every sign-out or office change, so late answers from before are dropped. */
+  private era = 0;
+
+  private text = $<HTMLTextAreaElement>("#ask-text");
+  private select = $<HTMLSelectElement>("#ask-via");
+  private chat = $("#chat");
+
+  constructor(private hooks: AskHooks) {
+    $("#ask").addEventListener("submit", (e) => { e.preventDefault(); void this.send(this.text.value); });
+    this.text.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); void this.send(this.text.value); }
+    });
+    this.text.addEventListener("input", () => { if (this.agent) this.drafts.set(this.agent.code, this.text.value); this.controls(); });
+    this.text.addEventListener("focus", () => this.hooks.attend(this.agent?.code ?? null));
+    this.text.addEventListener("blur", () => this.hooks.attend(null));
+    this.select.addEventListener("change", () => { this.via = this.select.value; this.controls(); });
+    $("#ask-signin").addEventListener("click", () => this.hooks.signIn());
+    $("#tabs").addEventListener("click", (e) => { const t = (e.target as HTMLElement).dataset.tab; if (t) { this.tab = t as "work" | "chat"; this.render(); } });
+    this.chat.addEventListener("click", (e) => { const q = (e.target as HTMLElement).closest<HTMLElement>("[data-ask]")?.dataset.ask; if (q) void this.send(q); });
+  }
+
+  /** Forget everything: another office, or signed out. */
+  reset() {
+    this.era++;
+    for (const code of this.threads.keys()) this.hooks.think(code, false);
+    this.owner = null; this.ready = true; this.connections = []; this.via = ""; this.threads.clear(); this.drafts.clear(); this.sending = false; this.refreshed = 0; this.tab = "work";
+    clearTimeout(this.poll);
+  }
+
+  /** The agent whose panel is open (null when closed). Called on every refresh of the page. */
+  show(agent: Agent | null, live: boolean) {
+    const changed = agent?.code !== this.agent?.code || live !== this.live;
+    this.agent = agent; this.live = live;
+    if (changed) {
+      this.error("");
+      this.text.value = agent ? this.drafts.get(agent.code) ?? "" : "";
+      this.hooks.attend(agent && document.activeElement === this.text ? agent.code : null);
+      if (!agent) this.text.blur();
+      else if (this.askable()) void this.load(true);
+    }
+    this.render();
+  }
+
+  private askable() { return !!this.agent && this.agent.kind === "ai" && this.live && isMainCrm() && this.owner !== false; }
+
+  private async load(connections = false) {
+    const c = supabase(), code = this.agent?.code, era = this.era;
+    if (!c || !code) return;
+    if (this.owner === null) {
+      const uid = (await c.auth.getSession()).data.session?.user.id;
+      const { data, error } = await c.from("agents").select("code").eq("auth_user_id", uid ?? "").limit(1);
+      if (era !== this.era) return;
+      if (error) { this.error("Couldn't check your account. Try again in a moment."); return; }
+      this.owner = ["letty", "marvin"].includes(data?.[0]?.code);
+      this.render();
+      if (!this.owner) return;
+    }
+    if (connections || Date.now() - this.refreshed > 30_000) {
+      const { data, error } = await c.from("ai_connections").select("id,kind,label,model,is_default,bridge_seen_at").order("created_at");
+      if (era !== this.era) return;
+      if (error) { this.ready = !notSetUp(error); if (this.ready) this.error(error.message); this.render(); return; }
+      this.refreshed = Date.now();
+      this.connections = data as Connection[];
+      const keep = this.via === "chat" || this.connections.some((x) => x.id === this.via);
+      if (!keep || !this.via) this.via = (this.connections.find((x) => x.is_default && usable(x)) ?? this.connections.find(usable))?.id ?? "chat";
+    }
+    const { data, error } = await c.from("agent_prompts").select("id,agent_code,route,prompt,status,answer,error,model,created_at")
+      .eq("agent_code", code).order("created_at", { ascending: false }).limit(30);
+    if (era !== this.era) return;
+    if (error) this.error(error.message);
+    else this.receive(code, (data as Prompt[]).reverse());
+    this.render();
+    this.schedule();
+  }
+
+  /** New state of a conversation: tell the robot what changed. */
+  private receive(code: string, rows: Prompt[]) {
+    const before = new Map((this.threads.get(code) ?? []).map((p) => [p.id, p]));
+    this.threads.set(code, rows);
+    this.hooks.think(code, rows.some((p) => p.route === "ai" && waiting(p)));
+    const fresh = rows.filter((p) => p.status === "done" && before.has(p.id) && before.get(p.id)!.status !== "done").pop();
+    if (fresh?.answer) this.hooks.say(code, fresh.answer.replace(/```[\s\S]*?(```|$)/g, "").replace(/[*`#]/g, "").trim().slice(0, 240));
+  }
+
+  /** Look for answers while any are due, for every agent that owes one, even with the panel closed. */
+  private schedule() {
+    clearTimeout(this.poll);
+    const due = [...this.threads.values()].flat().filter(waiting);
+    if (!due.length) return;
+    const era = this.era;
+    this.poll = window.setTimeout(async () => {
+      const { data } = await supabase()!.from("agent_prompts").select("id,agent_code,route,prompt,status,answer,error,model,created_at").in("id", due.map((p) => p.id));
+      if (era !== this.era) return;
+      for (const code of new Set(due.map((p) => p.agent_code))) {
+        const now = new Map(((data ?? []) as Prompt[]).map((p) => [p.id, p]));
+        this.receive(code, this.threads.get(code)!.map((p) => now.get(p.id) ?? p));
+      }
+      this.render(); this.schedule();
+    }, due.some((p) => p.route === "ai") ? 1500 : 10_000);
+  }
+
+  private async send(question: string) {
+    const c = supabase(), q = question.trim(), agent = this.agent, era = this.era, via = this.route();
+    if (!c || !agent || !q || this.sending || !this.askable()) return;
+    if (!via) { this.error("Connect an AI first."); return; }
+    this.sending = true; this.tab = "chat"; this.error(""); this.render();
+    const { data, error } = await c.rpc("ask_agent", { p_agent: agent.code, p_prompt: q, p_route: via === "chat" ? "chat" : "ai", p_connection: via === "chat" ? null : via, p_source: "world" });
+    if (era !== this.era) return;
+    this.sending = false;
+    if (error) { this.error(notSetUp(error) ? "Prompting isn't switched on in the CRM yet." : error.message); this.render(); return; }
+    const row = data as Prompt & { kind: string | null };
+    this.drafts.delete(agent.code);
+    if (this.agent?.code === agent.code) this.text.value = "";
+    this.receive(agent.code, [...(this.threads.get(agent.code) ?? []), row]);
+    this.render(); this.schedule();
+    if (row.kind !== "api_key") return; // a plan's bridge or the bot itself picks it up
+    const run = await c.functions.invoke("squad-ai", { body: { action: "run", prompt: row.id } });
+    if (!run.error || era !== this.era) return;
+    const res = (run.error as { context?: Response }).context;
+    const why = res && typeof res.json === "function" ? (await res.json().catch(() => null))?.error : null;
+    this.receive(agent.code, this.threads.get(agent.code)!.map((p) => p.id === row.id ? { ...p, status: "error", error: why ?? "Could not reach the server. Check your connection and try again." } : p));
+    this.render();
+  }
+
+  // ---------------------------------------------------------------- drawing
+  /** Claude is not in team chat, so that route is not offered there. */
+  private route() { return this.via === "chat" && this.agent?.code === "claude" ? this.connections.find(usable)?.id ?? "" : this.via; }
+  private error(s: string) { $("#ask-err").textContent = s; }
+
+  private controls() {
+    $<HTMLButtonElement>("#ask button[type=submit]").disabled = this.sending || !this.text.value.trim() || !this.route();
+  }
+
+  private render() {
+    const a = this.agent;
+    if (!a) return;
+    const ai = a.kind === "ai" && isMainCrm();
+    const can = this.askable() && this.ready;
+    const tabs = ai && (!this.live || this.askable());
+    const tab = tabs ? this.tab : "work";
+    $("#tabs").hidden = !tabs;
+    document.querySelectorAll<HTMLElement>("#tabs [data-tab]").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.tab === tab)));
+    $("#detail-body").hidden = tab !== "work"; this.chat.hidden = tab !== "chat";
+    $("#ask").hidden = !can;
+    const signin = $("#ask-signin"); signin.hidden = !ai || this.live; signin.textContent = `Sign in to talk to ${a.name}`;
+    this.text.placeholder = `Message ${a.name}…`;
+
+    const options = [
+      ...(this.route() ? [] : [`<option value="">Nothing connected yet</option>`]),
+      ...this.connections.map((c) => `<option value="${esc(c.id)}" ${usable(c) ? "" : "disabled"}>${esc(c.label)}${c.model ? ` · ${esc(c.model)}` : ""}${usable(c) ? "" : " (bridge is off)"}</option>`),
+      ...(a.code === "claude" ? [] : [`<option value="chat">${esc(a.name)}'s own bot (team chat)</option>`]),
+    ].join("");
+    if (this.select.dataset.html !== options) { this.select.dataset.html = options; this.select.innerHTML = options; }
+    this.select.value = this.route();
+    const link = $<HTMLAnchorElement>("#ask-connect"), href = crmLink("/connections");
+    link.hidden = !href; if (href) link.href = href;
+    this.controls();
+    if (tab === "chat") this.conversation(a);
+  }
+
+  private conversation(a: Agent) {
+    const rows = this.threads.get(a.code);
+    let html: string;
+    if (!this.live) html = `<div class="chat-empty"><p>Sign in with your CRM account to give ${esc(a.name)} a prompt. It answers with what is in the CRM right now.</p></div>`;
+    else if (!this.ready) html = `<div class="chat-empty"><p>Prompting isn't switched on in the CRM yet. Once its latest update is live, you can talk to ${esc(a.name)} here.</p></div>`;
+    else if (!rows) html = `<div class="chat-empty"><p>Loading…</p></div>`;
+    else if (!rows.length && !this.sending) html = `<div class="chat-empty"><p>${esc(a.name)} answers as ${esc(a.title.toLowerCase())} and can see what is in the CRM right now. Answers are advice: nothing is changed or sent.</p>`
+      + IDEAS[currentOffice().team].map((q) => `<button class="idea" data-ask="${esc(q)}">${esc(q)}</button>`).join("") + `</div>`;
+    else html = rows.map((p) => `<div class="me">${esc(p.prompt)}</div>${reply(p, a)}`).join("");
+    if (this.chat.dataset.html === html) return;
+    this.chat.dataset.html = html; this.chat.innerHTML = html;
+    this.chat.style.setProperty("--c", a.color);
+    // Start at the latest question, so a long answer is read from its beginning.
+    const last = [...this.chat.querySelectorAll<HTMLElement>(".me")].pop();
+    this.chat.scrollTop = last ? last.offsetTop - this.chat.offsetTop : 0;
+  }
+}
+
+function reply(p: Prompt, a: Agent) {
+  const meta = `<small>${timeAgo(p.created_at)}${p.route === "chat" ? " · team chat" : p.model ? ` · ${esc(p.model)}` : ""}</small>`;
+  if (p.status === "done") return `<div class="reply">${format(p.answer ?? "")}${meta}</div>`;
+  if (p.status === "error") return `<div class="reply bad" role="alert"><p>${esc(p.error ?? "Something went wrong.")}</p><button class="again" data-ask="${esc(p.prompt)}">Ask again</button>${meta}</div>`;
+  if (!waiting(p)) return `<div class="reply"><p>No reply came back.</p>${meta}</div>`;
+  return `<div class="reply"><p>${p.route === "chat" ? `Posted in team chat. Waiting for ${esc(a.name)}'s bot to reply.` : `${esc(a.name)} is thinking`} <span class="dots"><b></b><b></b><b></b></span></p></div>`;
+}
+
+/** Plain text with **bold**, `code` and ``` blocks; everything is escaped first. */
+function format(answer: string) {
+  return answer.split(/^```[^\n]*\n?/m).map((part, i) => {
+    const text = esc(part.replace(/\n$/, ""));
+    if (!text.trim()) return "";
+    if (i % 2) return `<pre><code>${text}</code></pre>`;
+    return `<p>${text.trim().replace(/^#{1,4} (.+)$/gm, "**$1**").replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>").replace(/`([^`\n]+)`/g, "<code>$1</code>")}</p>`;
+  }).join("");
+}
