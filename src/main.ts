@@ -4,15 +4,17 @@ import {
   type Activity, type AgentState, type Mode, type Snapshot,
   crmLink, currentSession, deriveStates, duration, findOffice, kpis,
   currentOffice, emptySnapshot, lastOfficeId, officeLive, offices, setOffice, handoffTarget, loadClaude, loadDemo, loadLive,
-  signIn, signOut, STATUS_LABEL, subscribeActivity, timeAgo, verb,
+  myCode, signIn, signOut, STATUS_LABEL, subscribeActivity, timeAgo, verb,
 } from "./data";
 import { statsHtml } from "./stats";
 import { AskPanel } from "./ask";
+import { Roam } from "./roam";
 
 const $ = <T extends HTMLElement>(sel: string) => document.querySelector(sel) as T;
 
 let world: World;
 let ask: AskPanel;
+let roam: Roam;
 let snap: Snapshot;
 let claude: Activity[] = [];
 let states: AgentState[] = [];
@@ -31,6 +33,7 @@ function render() {
   renderDetail();
   renderFeed();
   renderStats();
+  roam.render(states);
 }
 
 const usd = (n: number) => n >= 1000 ? `$${(n / 1000).toFixed(n >= 10000 ? 0 : 1)}k` : `$${Math.round(n)}`;
@@ -65,7 +68,7 @@ $("#stats-btn").addEventListener("click", () => setStats(!statsOpen));
 function syncUrl() {
   const q = new URLSearchParams({ office: currentOffice().id });
   if (selected) q.set("agent", selected);
-  if (statsOpen) q.set("view", "stats");
+  if (statsOpen) q.set("view", "stats"); else if (world.walking) q.set("view", "walk");
   history.replaceState(null, "", `${location.pathname}?${q}`);
 }
 
@@ -189,6 +192,7 @@ async function startLive() {
   snap = await loadLive();
   setMode("live", "Connecting to realtime…");
   render();
+  if (world.walking) void walk(); // you are yourself now, not the sample visitor
   unsubscribe = subscribeActivity(onNewActivity, (s) => {
     $("#note").textContent = s === "SUBSCRIBED" ? "Streaming from Squad CRM" : `Realtime: ${s.toLowerCase()}`;
   });
@@ -281,6 +285,7 @@ $("#office-menu").addEventListener("click", async (e) => {
 /** Move into an office: empty the plaza, load that team (its own session), re-theme the sky. */
 async function enterOffice(id: string) {
   clearTimers();
+  const walking = world.walking;
   setOffice(id);
   const o = currentOffice();
   world.reset();
@@ -290,11 +295,12 @@ async function enterOffice(id: string) {
   selected = null;
   renderOfficeMenu();
   if (officeLive() && await currentSession()) {
-    try { await startLive(); syncUrl(); return; }
+    try { await startLive(); if (walking) await walk(); syncUrl(); return; }
     catch (err) { if (o.demo) { startDemo("Couldn't load the CRM: " + (err as Error).message); return; } }
   }
   if (o.demo) {
     startDemo(officeLive() ? "Sample data: sign in with your CRM account for live data" : "Sample data");
+    if (walking) await walk();
     syncUrl();
   } else {
     clearTimers();
@@ -306,8 +312,16 @@ async function enterOffice(id: string) {
   if (officeLive()) openLogin();
 }
 addEventListener("keydown", (e) => {
-  if (e.key === "Escape" && selected && !$<HTMLDialogElement>("#login").open) world.select(null);
+  if (e.key !== "Escape" || $<HTMLDialogElement>("#login").open) return;
+  if (selected) world.select(null); else if (world.walking) world.leave();
 });
+
+/** Step into the plaza as whoever is signed in (signed out: as Letty). */
+async function walk() {
+  const code = mode === "live" ? await myCode().catch(() => null) : null;
+  if (statsOpen) setStats(false);
+  world.enter(code);
+}
 
 // ---------------------------------------------------------------- boot
 async function boot() {
@@ -319,7 +333,11 @@ async function boot() {
     think: (code, on) => world.think(code, on),
     say: (code, text) => world.say(code, text),
   });
-  world.onSelect = (code) => { selected = code; if (code && statsOpen) setStats(false); renderRoster(); renderDetail(); syncUrl(); };
+  roam = new Roam(world, {
+    start: () => void walk(), changed: () => syncUrl(), owes: (code) => ask.owes(code),
+    open: (code, talk) => { world.select(code); if (talk) ask.compose(); },
+  });
+  world.onSelect = (code) => { selected = code; if (code && statsOpen) setStats(false); renderRoster(); renderDetail(); roam.render(states); syncUrl(); };
   refreshClaude();
   setInterval(refreshClaude, 10 * 60_000);
   setInterval(() => snap && render(), 30_000); // statuses age even when nothing happens
@@ -331,6 +349,7 @@ async function boot() {
   const agent = q.get("agent");
   if (agent && states.some((s) => s.agent.code === agent)) world.select(agent);
   if (q.get("view") === "stats") setStats(true);
+  if (q.get("view") === "walk") await walk();
 }
 boot();
 

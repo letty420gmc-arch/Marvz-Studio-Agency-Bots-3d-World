@@ -299,7 +299,7 @@ export function buildFlora(ctx: Ctx): THREE.Group {
     for (let t = -22.5; t <= 22.76; t += 0.25) {
       const x = alongX ? t : fixed, z = alongX ? fixed : t, ok = inBed(x, z) && free(x, z, -0.2);
       if (ok) from ??= t;
-      else if (from !== null) { const to = t - 0.25; if (to - from > 1.4) { hedge((alongX ? (from + to) / 2 : fixed) < 0 ? west : east, r, alongX ? from : fixed, alongX ? fixed : from, alongX ? to : fixed, alongX ? fixed : to, fine ? 0.5 : 1.1); } from = null; }
+      else if (from !== null) { const to = t - 0.25; if (to - from > 1.4) { const mid = (from + to) / 2, half = (to - from) / 2; ctx.nav.solid(alongX ? mid : fixed, alongX ? fixed : mid, alongX ? half : 0.27, alongX ? 0.27 : half); hedge((alongX ? (from + to) / 2 : fixed) < 0 ? west : east, r, alongX ? from : fixed, alongX ? fixed : from, alongX ? to : fixed, alongX ? fixed : to, fine ? 0.5 : 1.1); } from = null; }
     }
   };
   for (const s of [-1, 1]) { line(s * 3.62, false); line(s * 22.1, false); line(s * 20.6, true); line(3 + s * 2.42, true); }

@@ -16,6 +16,8 @@ export class Nav {
   private stamp: Uint32Array;
   private done: Uint32Array;
   private run = 0;
+  /** The same obstacles in their exact shape, and some that only matter off the paths (hedges, cars). */
+  private solids: { x: number; z: number; hw: number; hd: number; cos: number; sin: number; round: boolean }[] = [];
 
   constructor(private x0: number, private z0: number, x1: number, z1: number, ground: (x: number, z: number) => boolean) {
     this.cols = Math.ceil((x1 - x0) / CELL);
@@ -38,13 +40,39 @@ export class Nav {
 
   /** Marks a box (turned by `yaw`) or a circle as something to walk around. */
   block(x: number, z: number, hw: number, hd = hw, yaw = 0, round = false) {
-    this.linked = null;
+    this.linked = null; this.solid(x, z, hw, hd, yaw, round);
     const cos = Math.cos(yaw), sin = Math.sin(yaw), reach = Math.hypot(hw, hd) + REACH + CELL;
     const [c0, r0] = this.cell({ x: x - reach, z: z - reach }), [c1, r1] = this.cell({ x: x + reach, z: z + reach });
     for (let r = Math.max(0, r0); r <= Math.min(this.rows - 1, r1); r++) for (let c = Math.max(0, c0); c <= Math.min(this.cols - 1, c1); c++) {
       const p = this.at(c, r), dx = p.x - x, dz = p.z - z;
       const lx = dx * cos - dz * sin, lz = dx * sin + dz * cos;
       if (round ? Math.hypot(dx, dz) < hw + REACH : Math.abs(lx) < hw + REACH && Math.abs(lz) < hd + REACH) this.open[r * this.cols + c] = 0;
+    }
+  }
+
+  /** Something only a visitor who leaves the paths can bump into. */
+  solid(x: number, z: number, hw: number, hd = hw, yaw = 0, round = false) { this.solids.push({ x, z, hw, hd, cos: Math.cos(yaw), sin: Math.sin(yaw), round }); }
+
+  /** Moves a visitor of radius `r` out of whatever they walked into, so they slide along it. False when wedged between things. */
+  pushOut(p: P2, r: number) {
+    for (let i = 0; i < 4; i++) { const { x, z } = p; this.pushOnce(p, r); if (Math.hypot(p.x - x, p.z - z) < 0.005) return true; }
+    return false;
+  }
+  private pushOnce(p: P2, r: number) {
+    for (const s of this.solids) {
+      const dx = p.x - s.x, dz = p.z - s.z;
+      if (s.round) {
+        const d = Math.hypot(dx, dz), min = s.hw + r;
+        if (d < min) { const k = d > 1e-4 ? min / d : 0; p.x = s.x + (k ? dx * k : min); p.z = s.z + dz * k; }
+        continue;
+      }
+      let lx = dx * s.cos - dz * s.sin, lz = dx * s.sin + dz * s.cos;
+      const nx = Math.max(-s.hw, Math.min(s.hw, lx)), nz = Math.max(-s.hd, Math.min(s.hd, lz)), d = Math.hypot(lx - nx, lz - nz);
+      if (d >= r) continue;
+      if (d > 1e-4) { lx = nx + ((lx - nx) * r) / d; lz = nz + ((lz - nz) * r) / d; } // touching a side or a corner
+      else if (s.hw - Math.abs(lx) < s.hd - Math.abs(lz)) lx = (lx < 0 ? -1 : 1) * (s.hw + r); // inside: out by the nearest side
+      else lz = (lz < 0 ? -1 : 1) * (s.hd + r);
+      p.x = s.x + lx * s.cos + lz * s.sin; p.z = s.z - lx * s.sin + lz * s.cos;
     }
   }
 

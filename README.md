@@ -44,6 +44,19 @@ Click an agent and write in the box at the bottom of its panel. It stops, faces 
 - Only the two owners can prompt agents; the database enforces it. Everyone else sees the panel without the box.
 - It needs the CRM's `ask_agents` migration and the `squad-ai` Edge Function (see the CRM's README). Until those are live, the Chat tab says so.
 
+- **Ask / Give a job** switches between a question and a job. A job is stored with `Job:` in front, so it reads the same on the CRM's Ask page and in team chat. An AI connection writes the work (a draft, a plan, a list) as the answer; it can't change the CRM. The bot's own route posts the job in team chat, and the bot has to read team chat and reply there.
+
+## Walking the plaza yourself
+
+**Walk the plaza** puts you in the square as your own character (signed out: Letty). You can go anywhere on the square, through the gardens, onto the streets around it and up the cathedral steps. Trees, hedges, benches, cars and people are solid.
+
+- **Computer:** WASD or arrows to walk, Shift to run, drag to look around, wheel to zoom. Click the ground to walk there. **Phone:** thumb stick (all the way out to run), drag to look, pinch to zoom, tap the ground to walk there.
+- Click someone, or their name in the row at the top, and you walk over to them. They stop and turn to you.
+- Next to someone a card shows what they are on: their status, their latest work, or the job you gave them. **E** (or the button) opens the conversation.
+- Deliveries for you are brought to wherever you are. **Escape** or **Stop walking** goes back to watching from above. `?view=walk` starts on foot.
+
+The controls are in `src/roam.ts`; movement and the camera behind you are in `src/world.ts`; what is solid is recorded in `src/nav.ts`.
+
 ## CRM view (the CRM's numbers in the world)
 
 **CRM view** in the top bar (or a click on any number in it) opens the team's CRM dashboard over the plaza, computed with the CRM's own formulas (`src/lib/metrics.ts` in the CRM, mirrored in `src/data.ts`):
@@ -56,7 +69,7 @@ Every tile and row opens the matching CRM page; an agent row flies the camera to
 ## Links between the CRM and the world
 
 - The CRM has **3D World** in its sidebar, **Watch in 3D** in its top bar, and buttons on its Overview, Activity and Gigs pages. They open the matching office, agent or CRM view.
-- The world's address carries what you are looking at, so any view can be shared or opened from the CRM: `?office=agency|gigs`, `&agent=<code>`, `&view=stats`.
+- The world's address carries what you are looking at, so any view can be shared or opened from the CRM: `?office=agency|gigs`, `&agent=<code>`, `&view=stats` or `&view=walk`.
 - In the world, each agent's panel has **Open … in CRM** (the agency activity log, or the Gigs page for the gigs team), and the CRM view links every number back.
 
 ## The 3D plaza

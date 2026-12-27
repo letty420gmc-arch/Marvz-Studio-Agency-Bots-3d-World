@@ -6,7 +6,8 @@ import { STATUS_LABEL, duration, verb } from "./data";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import type { P2 } from "./nav";
 import { indexed, look, Paint, paintMaterial, type Look } from "./paint";
-import { FACADE, PADS, PARK, SPARE_PADS } from "./plaza/layout";
+import { FACADE, keepIn, PADS, PARK, SPARE_PADS, steps } from "./plaza/layout";
+import { groundHeight } from "./plaza/ground";
 import { Character, setDetail, type Pose } from "./robot";
 import { DECK, type Placement, type Quality, Scenery, type Spot } from "./scenery";
 import { mark } from "./shadows";
@@ -30,6 +31,8 @@ const SPARE = SPARE_PADS.map((p): [number, number] => [p.x, p.z]);
 const radiusOf = (code: string) => (role(code) === "top_g" ? 3.4 : 2.7);
 
 const WALK = 1.15, CARRY = 1.7;
+/** You, walking the plaza: pace, running pace, and how close is close enough to talk. */
+const STROLL = 2.5, RUN = 4.6, NEAR = 3.2;
 /** The stations in front, the cathedral towering behind them, both clear of the panels at the edges of the screen. */
 const HOME_VIEW = { pos: new THREE.Vector3(-2.5, 16.5, 41), target: new THREE.Vector3(-3, 6.5, -3) };
 /** Upright phones: closer in, with a wider lens. */
@@ -108,6 +111,22 @@ export class World {
   private lastRank = 0;
   private seen = { pos: new THREE.Vector3(), quat: new THREE.Quaternion() };
   private scenery: Scenery;
+  /** The person you are while you walk the plaza yourself. */
+  private me: Station | null = null;
+  private input = { x: 0, y: 0, run: false };
+  /** Where your character is walking by itself: to an agent, or to a point you clicked. */
+  private errand: { code: string } | { at: P2 } | null = null;
+  private near: string | null = null;
+  /** Who you last went to: they come first when several people stand around you. */
+  private partner: string | null = null;
+  /** You stood free of everything a moment ago. */
+  private clear = false;
+  /** The camera behind you. `held` = when you last turned it yourself, `blend` = how far it has flown in. */
+  private rig = { yaw: 0, pitch: 0.3, dist: 5, held: 0, blend: 1, focus: new THREE.Vector3(), drop: 0, lift: 0 };
+  /** Walking started or stopped. */
+  onWalk: (on: boolean) => void = () => {};
+  /** Somebody is close enough to talk to (or nobody any more). */
+  onNear: (code: string | null) => void = () => {};
   onSelect: (code: string | null) => void = () => {};
   /** Resolves once trees, furniture and textures are loaded. */
   readonly ready: Promise<void>;
@@ -153,6 +172,7 @@ export class World {
     let down = [0, 0];
     this.overlay.addEventListener("pointerdown", (e) => { down = [e.clientX, e.clientY]; });
     this.overlay.addEventListener("click", (e) => { if (Math.hypot(e.clientX - down[0], e.clientY - down[1]) < 6) this.pick(e); });
+    this.lookAround();
     this.timer.connect(document);
     const loop = (t: number) => this.tick(t), run = () => this.renderer.setAnimationLoop(document.hidden ? null : loop);
     document.addEventListener("visibilitychange", run); run();
@@ -161,6 +181,7 @@ export class World {
   // ---------------------------------------------------------------- scene
   /** Clear every station so another office can move in. */
   reset() {
+    this.leave();
     for (const st of this.stations.values()) {
       clearTimeout(st.bubbleTimer);
       this.leaveSpot(st);
@@ -388,7 +409,7 @@ export class World {
     st.waveUntil = this.now + 1800;
     if (!st.thinking) this.bubble(st, `<i>${esc(verb(a.action))}</i><span>${esc(a.summary)}</span>`, 6500);
     const to = handoffTo ? this.stations.get(handoffTo) : undefined;
-    if (to && to !== st && st.trips.length < 2) this.startTrip(st, to);
+    if (to && to !== st && st !== this.me && st.trips.length < 2) this.startTrip(st, to);
   }
 
   private bubble(st: Station, html: string, ms: number) {
@@ -454,7 +475,14 @@ export class World {
   }
 
   private isFree(st: Station) {
-    return (st.state.status === "idle" || st.state.status === "recent") && !st.trips.length && !st.thinking && this.attending !== st.code && this.now > st.summoned;
+    return st !== this.me && (st.state.status === "idle" || st.state.status === "recent") && !st.trips.length && !st.thinking && !this.listens(st) && this.now > st.summoned;
+  }
+
+  /** Whether an agent has stopped what it is doing because you are talking to it. */
+  private listens(st: Station) {
+    if (this.attending === st.code) return true;
+    if (!this.me || this.selected !== st.code || st === this.me) return false;
+    return (!!this.errand && "code" in this.errand) || this.me.bot.position.distanceTo(st.bot.position) < 6;
   }
 
   /** Walks towards a point around obstacles and other people. True once there. */
@@ -499,11 +527,12 @@ export class World {
   private faceTo(st: Station, x: number, z: number, dt: number) { this.face(st, Math.atan2(-(x - st.bot.position.x), -(z - st.bot.position.z)), dt); }
 
   private act(st: Station, dt: number, now: number) {
+    if (st === this.me) return this.steer(st, dt, now);
     const p = st.bot.position; let pose: Pose = "stand", floor = this.scenery.floor(p.x, p.z);
-    const cam = this.camera.position;
+    const cam = this.me && (this.selected === st.code || this.attending === st.code) ? this.me.bot.position : this.camera.position;
     st.char.gaze = 0;
 
-    if (st.thinking || this.attending === st.code) {
+    if (st.thinking || this.listens(st)) {
       st.speed = 0; st.path = null;
       this.faceTo(st, cam.x, cam.z, dt); pose = st.thinking ? "think" : "listen";
     } else if (st.trips.length) {
@@ -513,8 +542,8 @@ export class World {
       if (trip.phase === "go") {
         to.summoned = now + 12_000; pose = "carry";
         const seen = to.doing.kind === "desk" && to.speed < 0.1, side = to.group.position;
-        const goal = seen ? { x: to.home.x + 0.95, z: to.home.z + 0.55 } : { x: side.x + 0.95, z: side.z + radiusOf(to.code) * 0.55 };
-        if (this.walk(st, goal, CARRY, dt, 0.2) && Math.hypot(to.bot.position.x - p.x, to.bot.position.z - p.z) < 3) {
+        const goal = to === this.me ? { x: to.bot.position.x, z: to.bot.position.z } : seen ? { x: to.home.x + 0.95, z: to.home.z + 0.55 } : { x: side.x + 0.95, z: side.z + radiusOf(to.code) * 0.55 };
+        if (this.walk(st, goal, CARRY, dt, to === this.me ? 1.5 : 0.2) && Math.hypot(to.bot.position.x - p.x, to.bot.position.z - p.z) < 3) {
           this.scene.attach(trip.parcel);
           this.packets.push({ mesh: trip.parcel, from: trip.parcel.position.clone(), to, t0: now, dur: 700 });
           trip.phase = "hand"; trip.until = now + 1600;
@@ -569,6 +598,134 @@ export class World {
     st.char.update(dt, now / 1000, st.speed);
   }
 
+  // ---------------------------------------------------------------- walking the plaza yourself
+  get walking() { return !!this.me; }
+
+  /** Step into the plaza as one of the people who work here. False when nobody of that kind is around. */
+  enter(code: string | null) {
+    const st = [code, "letty", "marvin"].map((c) => (c ? this.stations.get(c) : undefined)).find((s) => s?.state.agent.kind === "human");
+    if (!st) return false;
+    if (st === this.me) return true;
+    const again = !!this.me; if (again) this.leave();
+    for (const t of st.trips) { t.parcel.removeFromParent(); (t.parcel as THREE.Mesh).geometry.dispose(); }
+    st.trips = []; this.plan(st, { kind: "desk" }); st.speed = 0; st.waveUntil = 0;
+    this.me = st; this.camGoal = null; this.controls.enabled = this.controls.autoRotate = false;
+    if (this.selected === st.code) this.select(null);
+    const r = this.rig; r.yaw = st.bot.rotation.y; r.pitch = 0.26; r.dist = 5; r.held = 0; r.blend = 0; r.focus.copy(st.bot.position);
+    this.drive(0, 0, false); this.errand = this.selected ? { code: this.selected } : null;
+    this.onWalk(true);
+    return true;
+  }
+
+  /** Back to watching from above. */
+  leave() {
+    const st = this.me; if (!st) return;
+    this.me = this.errand = this.partner = null; this.input = { x: 0, y: 0, run: false };
+    st.speed = 0; this.plan(st, { kind: "desk" });
+    if (this.near) { this.near = null; this.onNear(null); }
+    this.rig.lift = 0; if (this.camera.view?.enabled) this.camera.clearViewOffset();
+    this.controls.enabled = true; this.controls.target.copy(this.rig.focus).setY(1.2);
+    this.lastInteraction = this.now;
+    this.onWalk(false);
+    this.select(this.selected);
+  }
+
+  /** Which way you push: x to the right, y ahead (−1 to 1), as seen by the camera. */
+  drive(x: number, y: number, run: boolean) { this.input = { x, y, run }; if (x || y) this.errand = null; }
+
+  /** How much of the bottom of the screen a panel covers (0 to 1), so you stay in view above it. */
+  cover(share: number) { this.rig.drop = share; }
+
+  private steer(st: Station, dt: number, now: number) {
+    const p = st.bot.position, { x: x0, z: z0 } = p, { input, rig } = this, push = Math.min(1, Math.hypot(input.x, input.y)); let pose: Pose = "stand";
+    const to = this.errand && ("code" in this.errand ? this.stations.get(this.errand.code)?.bot.position : this.errand.at);
+    if (push > 0.05) {
+      const a = Math.atan2(-input.x, input.y) + rig.yaw, pace = push * (input.run ? RUN : STROLL);
+      st.bot.rotation.y += angleDelta(st.bot.rotation.y, a) * (1 - Math.exp(-dt * 10));
+      st.speed += (pace - st.speed) * (1 - Math.exp(-dt * 9)); st.path = null;
+      p.x += -Math.sin(a) * st.speed * dt; p.z += -Math.cos(a) * st.speed * dt;
+      // The camera swings in behind you, unless you are holding it or walking towards it.
+      const off = angleDelta(rig.yaw, a);
+      if (now - rig.held > 1500 && Math.abs(off) < 2.2) rig.yaw += off * (1 - Math.exp(-dt * 0.9));
+      if (this.selected && Math.hypot(this.at(this.selected).x - p.x, this.at(this.selected).z - p.z) > 7) this.select(null); // walked off
+    } else if (to) {
+      const far = Math.hypot(to.x - p.x, to.z - p.z);
+      if (this.walk(st, to, far > 7 ? RUN : STROLL, dt, "code" in this.errand! ? 1.9 : 0.25)) this.errand = null;
+      if (now - rig.held > 1500) rig.yaw += angleDelta(rig.yaw, st.bot.rotation.y) * (1 - Math.exp(-dt * 1.6));
+    } else {
+      st.speed += -st.speed * (1 - Math.exp(-dt * 12)); if (st.speed < 0.05) st.speed = 0;
+      const s = this.selected ? this.stations.get(this.selected) : undefined;
+      if (s) {
+        const o = s.bot.position, yaw = Math.atan2(-(o.x - p.x), -(o.z - p.z));
+        this.face(st, yaw, dt); pose = this.attending === s.code ? "talk" : "listen";
+        if (now - rig.held > 1500) rig.yaw += angleDelta(rig.yaw, yaw + 0.62) * (1 - Math.exp(-dt * 2.2)); // over your shoulder
+      }
+    }
+    if (!to || push > 0.05) {
+      for (const o of this.crew) { // no walking through people
+        if (o === st) continue;
+        const dx = p.x - o.bot.position.x, dz = p.z - o.bot.position.z, d = Math.hypot(dx, dz);
+        if (d < 0.62 && d > 1e-3) { p.x += (dx / d) * (0.62 - d); p.z += (dz / d) * (0.62 - d); }
+      }
+      const ok = this.scenery.nav.pushOut(p, 0.3); keepIn(p);
+      if (!ok && this.clear) { p.x = x0; p.z = z0; } else this.clear = ok; // a gap too narrow for you: stay where you were
+    }
+    const floor = Math.max(this.scenery.floor(p.x, p.z), groundHeight(p.x, p.z), steps(p.x, p.z));
+    p.y += (floor - p.y) * (1 - Math.exp(-dt * 14));
+    st.char.gaze = 0; st.char.pose = pose; st.char.update(dt, now / 1000, st.speed);
+
+    let best: Station | null = null, bd = NEAR;
+    for (const o of this.crew) { if (o === st) continue; const away = Math.hypot(o.bot.position.x - p.x, o.bot.position.z - p.z); if (away > NEAR + 0.5) continue; const d = away - (o.code === this.near ? 0.5 : 0) - (o.code === this.partner ? 2 : 0); if (d < bd) { bd = d; best = o; } }
+    if ((best?.code ?? null) !== this.near) {
+      this.near = best?.code ?? null;
+      if (best && !best.thinking && best.speed < 0.1) best.waveUntil = now + 1300;
+      this.onNear(this.near);
+    }
+  }
+  private at(code: string) { return this.stations.get(code)?.bot.position ?? V.set(0, 0, 0); }
+
+  /** Turning and zooming the camera behind you with mouse or fingers. */
+  private lookAround() {
+    const held = new Map<number, [number, number]>(), { rig } = this, el = this.overlay;
+    el.addEventListener("pointerdown", (e) => { if (this.me) held.set(e.pointerId, [e.clientX, e.clientY]); });
+    addEventListener("pointermove", (e) => {
+      const was = held.get(e.pointerId); if (!was || !this.me) return;
+      const dx = e.clientX - was[0], dy = e.clientY - was[1];
+      if (held.size === 1) {
+        const k = e.pointerType === "touch" ? 0.0065 : 0.0045;
+        rig.yaw -= dx * k; rig.pitch = clamp(rig.pitch + dy * k, -0.12, 1.15); if (Math.abs(dx) + Math.abs(dy) > 1) rig.held = this.now;
+      } else {
+        const other = [...held].find(([id]) => id !== e.pointerId)![1], d0 = Math.hypot(was[0] - other[0], was[1] - other[1]), d1 = Math.hypot(e.clientX - other[0], e.clientY - other[1]);
+        rig.dist = clamp(rig.dist * (d0 / (d1 || 1)), 2.4, 12);
+      }
+      held.set(e.pointerId, [e.clientX, e.clientY]);
+    });
+    for (const n of ["pointerup", "pointercancel"] as const) addEventListener(n, (e) => { held.delete(e.pointerId); });
+    el.addEventListener("wheel", (e) => { if (!this.me) return; e.preventDefault(); rig.dist = clamp(rig.dist * Math.exp(clamp(e.deltaY, -120, 120) * 0.0012), 2.4, 12); }, { passive: false });
+  }
+
+  private chase(dt: number) {
+    const { rig, camera } = this, p = this.me!.bot.position, open = this.selected ? 1 : 0;
+    rig.focus.lerp(p, 1 - Math.exp(-dt * 12)); rig.blend = Math.min(1, rig.blend + dt / 1.1);
+    // With a panel open, aim beside the two of you (on phones: slide the picture up above it), so it doesn't cover anyone.
+    const phone = this.size.w <= 760, side = open && !phone ? 0.75 : 0, right = { x: Math.cos(rig.yaw), z: -Math.sin(rig.yaw) };
+    const T = this.aimAt.set(rig.focus.x + right.x * side, rig.focus.y + 1.55, rig.focus.z + right.z * side), at = { x: 0, z: 0 };
+    const up = phone ? open * rig.drop * 0.38 : 0; rig.lift += (up - rig.lift) * (1 - Math.exp(-dt * 5));
+    if (rig.lift > 0.002) camera.setViewOffset(this.size.w, this.size.h, 0, this.size.h * rig.lift, this.size.w, this.size.h); else if (camera.view?.enabled) camera.clearViewOffset();
+    let d = rig.dist * (phone ? 1.12 + open * 0.3 : 1), pitch = rig.pitch;
+    for (let i = 0; i < 14; i++, d *= 0.975, pitch = Math.min(1.15, pitch + 0.07)) { // over your head rather than inside a wall
+      const flat = Math.cos(pitch);
+      at.x = T.x + Math.sin(rig.yaw) * flat * d; at.z = T.z + Math.cos(rig.yaw) * flat * d;
+      const x = at.x, z = at.z; keepIn(at, 0.2); if (Math.hypot(at.x - x, at.z - z) < 0.02) break;
+    }
+    V.set(at.x, Math.max(0.45, T.y + Math.sin(pitch) * d), at.z);
+    const e = rig.blend, k = e * e * (3 - 2 * e);
+    camera.position.lerp(V, k < 1 ? Math.max(0.02, k) : 1);
+    this.controls.target.lerp(T, k < 1 ? Math.max(0.02, k) : 1);
+    camera.lookAt(this.controls.target);
+  }
+  private aimAt = new THREE.Vector3();
+
   // ---------------------------------------------------------------- camera
   private home() { const v = this.camera.aspect < 1 ? HOME_PHONE : HOME_VIEW; return { pos: v.pos.clone(), target: v.target.clone() }; }
 
@@ -582,13 +739,15 @@ export class World {
   }
 
   select(code: string | null) {
+    if (this.me && code === this.me.code) return;
     this.selected = code;
     this.controls.autoRotate = false;
     this.lastInteraction = this.now;
     document.querySelectorAll(".tag.sel").forEach((t) => t.classList.remove("sel"));
     const st = code ? this.stations.get(code) : undefined;
     if (code && !st) return;
-    if (!st) this.camGoal = this.home();
+    if (this.me) { this.errand = st ? { code: st.code } : null; if (st) { this.partner = st.code; st.tag.classList.add("sel"); st.waveUntil = this.now + 1500; } }
+    else if (!st) this.camGoal = this.home();
     else {
       st.tag.classList.add("sel"); st.waveUntil = this.now + 1500;
       const p = st.bot.position; this.followed.copy(p);
@@ -608,18 +767,23 @@ export class World {
     let best: { code: string; d: number } | null = null;
     const box = new THREE.Box3(), hit = new THREE.Vector3(), { origin, direction } = this.ray.ray, deck = (DECK - origin.y) / direction.y;
     for (const st of this.stations.values()) {
+      if (st === this.me) continue;
       const p = st.bot.position, { x, z } = st.group.position, r = radiusOf(st.code), dz = z - r * 0.45;
       const to = (x0: number, y0: number, z0: number, x1: number, y1: number, z1: number) => { box.min.set(x0, y0, z0); box.max.set(x1, y1, z1); return this.ray.ray.intersectBox(box, hit)?.distanceTo(origin) ?? Infinity; };
-      const floor = deck > 0 && Math.hypot(origin.x + direction.x * deck - x, origin.z + direction.z * deck - z) < r ? deck : Infinity;
+      const floor = !this.me && deck > 0 && Math.hypot(origin.x + direction.x * deck - x, origin.z + direction.z * deck - z) < r ? deck : Infinity;
       const d = Math.min(to(p.x - 0.42, p.y, p.z - 0.42, p.x + 0.42, p.y + 2, p.z + 0.42), to(x - 1.1, DECK, dz - 0.45, x + 1.1, DECK + 2.3, dz + 0.4) + 0.5, floor + 0.5);
       if (d < (best?.d ?? Infinity)) best = { code: st.code, d };
     }
     if (best) this.select(best.code);
+    else if (this.me && direction.y < -0.02) { // walk to where you clicked
+      const k = -origin.y / direction.y, at = { x: origin.x + direction.x * k, z: origin.z + direction.z * k };
+      if (k < 60) { keepIn(at); this.errand = { at: this.scenery.nav.nearest(at) ?? at }; }
+    }
   }
 
   /** Where everyone is (for tests and debugging). */
   whereabouts() {
-    return [...this.stations.values()].map((s) => ({ code: s.code, x: s.bot.position.x, z: s.bot.position.z, home: s.home, doing: s.doing.kind, pose: s.char.pose, speed: s.speed, free: this.scenery.nav.free(s.bot.position.x, s.bot.position.z) }));
+    return [...this.stations.values()].map((s) => ({ code: s.code, x: s.bot.position.x, z: s.bot.position.z, home: s.home, me: s === this.me, doing: s.doing.kind, pose: s.char.pose, speed: s.speed, free: this.scenery.nav.free(s.bot.position.x, s.bot.position.z) }));
   }
 
   // ---------------------------------------------------------------- loop
@@ -661,14 +825,14 @@ export class World {
     });
 
     // Drift into a slow cinematic orbit when nobody is looking at anything in particular.
-    if (!this.selected && !this.camGoal && !this.controls.autoRotate && now - this.lastInteraction > 25000) this.controls.autoRotate = true;
+    if (!this.me && !this.selected && !this.camGoal && !this.controls.autoRotate && now - this.lastInteraction > 25000) this.controls.autoRotate = true;
 
     // It swings from side to side rather than all the way round, where the houses would block the view.
     const swing = this.controls.getAzimuthalAngle();
     if (Math.abs(swing) > 0.45) this.controls.autoRotateSpeed = Math.abs(this.controls.autoRotateSpeed) * Math.sign(swing);
 
     // Walk along with the selected agent.
-    const sel = this.selected ? this.stations.get(this.selected) : undefined;
+    const sel = this.selected && !this.me ? this.stations.get(this.selected) : undefined;
     if (sel) {
       const d = V.copy(sel.bot.position).sub(this.followed).setY(0); this.followed.add(d);
       this.camera.position.add(d); this.controls.target.add(d); this.camGoal?.pos.add(d); this.camGoal?.target.add(d);
@@ -679,8 +843,7 @@ export class World {
       this.controls.target.lerp(this.camGoal.target, k);
       if (this.camera.position.distanceTo(this.camGoal.pos) < 0.05) this.camGoal = null;
     }
-    this.controls.update(dt);
-    this.keepInside();
+    if (this.me) this.chase(dt); else { this.controls.update(dt); this.keepInside(); }
     this.camera.updateMatrixWorld();
 
     // When nobody walks and the view rests, half as many pictures will do.
@@ -702,7 +865,7 @@ export class World {
     const rank = now - this.lastRank > 300; if (rank) { this.lastRank = now; this.crew.sort((a, b) => b.bot.position.distanceToSquared(this.camera.position) - a.bot.position.distanceToSquared(this.camera.position)); }
     this.crew.forEach((st, i) => {
       V.copy(st.bot.position); V.y += 2.35 * st.bot.scale.y; V.project(this.camera);
-      const inside = V.z < 1 && Math.abs(V.x) < 1.2 && Math.abs(V.y) < 1.2, x = Math.round((V.x * 0.5 + 0.5) * w * fine) / fine, y = Math.round((0.5 - V.y * 0.5) * h * fine) / fine;
+      const inside = V.z < 1 && Math.abs(V.x) < 1.2 && Math.abs(V.y) < 1.2 && st !== this.me, x = Math.round((V.x * 0.5 + 0.5) * w * fine) / fine, y = Math.round((0.5 - V.y * 0.5) * h * fine) / fine;
       for (const [l, up, on] of [[st.labels.tag, "-75%", inside], [st.labels.bubble, "calc(-100% - 24px)", inside && !!st.bubble.firstChild]] as const) {
         if (on !== l.shown) { l.shown = on; l.el.style.display = on ? "" : "none"; }
         if (!on) continue;

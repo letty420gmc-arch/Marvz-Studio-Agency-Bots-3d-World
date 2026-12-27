@@ -8,7 +8,7 @@ async function openDemo(page: Page, query = "") {
   await page.goto("/" + query);
   await page.locator("#login-demo").click();
   await expect(page.locator("#mode")).toHaveText("DEMO");
-  await expect(page.locator("#roster .card").first()).toBeVisible();
+  await expect(page.locator(query.includes("view=walk") ? "#walk" : "#roster .card >> nth=0")).toBeVisible();
 }
 
 async function signIn(page: Page, password = "pw") {
@@ -354,4 +354,108 @@ test("phone layout: roster strip, CRM view fits the screen", async ({ page }) =>
   expect(box!.x).toBeGreaterThanOrEqual(0);
   expect(box!.x + box!.width).toBeLessThanOrEqual(vp.width + 1);
   await expect(page.locator("#stats .tile")).toHaveCount(5);
+});
+
+test.describe("walking the plaza yourself", () => {
+  type W = { squadWorld: import("../../src/world").World };
+  const me = (page: Page) => page.evaluate(() => (window as unknown as W).squadWorld.whereabouts().find((a) => a.me) ?? null);
+  /** Stand on the open walk facing the cathedral, wherever the stroll had taken you. */
+  const stand = (page: Page) => page.evaluate(() => {
+    const w = (window as unknown as { squadWorld: { me: { bot: { position: { set(x: number, y: number, z: number): void }; rotation: { y: number } } }; rig: { yaw: number } } }).squadWorld;
+    w.me.bot.position.set(0, 0, 13); w.me.bot.rotation.y = w.rig.yaw = 0;
+  });
+  /** Let `s` seconds of plaza life go by at once. */
+  const live = (page: Page, s: number) => page.evaluate((n) => { const w = (window as unknown as W).squadWorld; let t = performance.now(); for (let i = 0; i < n * 20; i++) w.step(0.05, t += 50); }, s);
+
+  test("keys walk you around, Escape goes back to watching", async ({ page }) => {
+    test.skip(phone(page), "keyboard");
+    const errors = watchErrors(page);
+    await openDemo(page);
+    await page.locator("#walk-btn").click();
+    await expect(page.locator("#walk")).toBeVisible();
+    await expect(page.locator(".panel")).toBeHidden();
+    await expect(page).toHaveURL(/view=walk/);
+    await stand(page);
+    const a = (await me(page))!;
+    expect(a.code).toBe("letty");
+    await page.keyboard.down("s"); await live(page, 2); await page.keyboard.up("s");
+    const b = (await me(page))!;
+    expect(b.z - a.z).toBeGreaterThan(3);
+    await live(page, 1);
+    const c = (await me(page))!; await live(page, 1);
+    expect(Math.hypot((await me(page))!.x - c.x, (await me(page))!.z - c.z)).toBeLessThan(0.05); // you stay put when you let go
+    await page.keyboard.press("Escape");
+    await expect(page.locator("#walk")).toBeHidden();
+    await expect(page.locator(".panel")).toBeVisible();
+    expect(await me(page)).toBeNull();
+    expect(errors).toEqual([]);
+  });
+
+  test("you can go anywhere on the square but not through things or out of it", async ({ page }) => {
+    await openDemo(page, "?view=walk");
+    const far = await page.evaluate(async () => {
+      const w = (window as unknown as W).squadWorld; await w.ready;
+      let t = performance.now(), max = { x: 0, z0: 0, z1: 0 }, into = 0, walked = 0, garden = 0;
+      const nav = (w as unknown as { scenery: { nav: { solids: { x: number; z: number; hw: number; round: boolean }[] } } }).scenery.nav, round = nav.solids.filter((s) => s.round);
+      let last = w.whereabouts().find((a) => a.me)!;
+      for (let k = 0; k < 160; k++) {
+        const a = (k * 2.39996) % 6.283; w.drive(Math.cos(a), Math.sin(a), true);
+        for (let i = 0; i < 120; i++) {
+          w.step(0.05, t += 50);
+          const p = w.whereabouts().find((q) => q.me)!; walked += Math.hypot(p.x - last.x, p.z - last.z); last = p; if (!p.free) garden++;
+          max = { x: Math.max(max.x, Math.abs(p.x)), z0: Math.min(max.z0, p.z), z1: Math.max(max.z1, p.z) };
+          if (round.some((s) => Math.hypot(p.x - s.x, p.z - s.z) < s.hw)) into++;
+        }
+      }
+      return { max, into, walked, garden, solids: round.length };
+    });
+    expect(far.solids).toBeGreaterThan(20);
+    expect(far.walked).toBeGreaterThan(800);
+    expect(far.garden).toBeGreaterThan(50); // off the paths too
+    expect(far.into).toBe(0);
+    expect(far.max.x).toBeLessThan(36); expect(far.max.z0).toBeGreaterThan(-37.6); expect(far.max.z1).toBeLessThan(36);
+  });
+
+  test("walk up to an agent, see what it is on, and give it a job", async ({ page }) => {
+    const errors = watchErrors(page);
+    const crm = await fakeCrm(page);
+    await page.goto("/?office=agency&view=walk");
+    await signIn(page);
+    await expect(page.locator("#mode")).toHaveText("LIVE");
+    await expect.poll(async () => (await me(page))?.code).toBe("letty");
+    await page.locator('#walk-team [data-go="hunter"]').click(); // sends you over, panel open
+    await expect(page.locator("#detail h2")).toHaveText("Hunter");
+    await live(page, 25);
+    const gap = await page.evaluate(() => { const l = (window as unknown as W).squadWorld.whereabouts(), a = l.find((x) => x.me)!, b = l.find((x) => x.code === "hunter")!; return Math.hypot(a.x - b.x, a.z - b.z); });
+    expect(gap).toBeLessThan(2.4);
+    await page.locator("#detail .x").click();
+    await expect(page.locator("#walk-near")).toContainText("Hunter");
+    await expect(page.locator("#walk-near")).toContainText("LIVE-E2E Created lead");
+    if (phone(page)) await page.locator('#walk-near [data-open="talk"]').click(); else await page.keyboard.press("e");
+    await expect(page.locator("#walk-near")).toBeHidden();
+    await page.locator('#ask-kind [data-kind="job"]').click();
+    await expect(page.locator("#ask-hint")).toContainText("Nothing is changed in the CRM");
+    const still = (await me(page))!;
+    await page.locator("#ask-text").pressSequentially("Add wasd leads"); // letters go in the box, not to your feet
+    await live(page, 1);
+    expect(Math.hypot((await me(page))!.x - still.x, (await me(page))!.z - still.z)).toBeLessThan(0.3);
+    await page.keyboard.press("Enter");
+    await expect(page.locator("#chat .me .job")).toHaveText("Job");
+    expect(crm.asked).toEqual([{ p_agent: "hunter", p_prompt: "Job: Add wasd leads", p_route: "ai", p_connection: "k1", p_source: "world" }]);
+    await page.locator("#detail .x").click();
+    await expect(page.locator("#walk-near")).toContainText("Working on what you asked: Add wasd leads");
+    crm.answer({ status: "done", answer: "Here are the leads.", model: "test-model" });
+    await expect(page.locator(".bubble.show", { hasText: "Here are the leads." })).toHaveCount(1);
+    expect(errors).toEqual([]);
+  });
+
+  test("the thumb stick walks you on a phone", async ({ page }) => {
+    test.skip(!phone(page), "phone only");
+    await openDemo(page, "?view=walk");
+    await stand(page);
+    const a = (await me(page))!, box = (await page.locator("#walk-stick").boundingBox())!, x = box.x + box.width / 2, y = box.y + box.height / 2;
+    await page.mouse.move(x, y); await page.mouse.down(); await page.mouse.move(x, y + 50); await live(page, 2);
+    const b = (await me(page))!; await page.mouse.up();
+    expect(b.z - a.z).toBeGreaterThan(3);
+  });
 });

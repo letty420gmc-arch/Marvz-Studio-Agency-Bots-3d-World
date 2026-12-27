@@ -42,6 +42,16 @@ export function region(x: number, z: number): Region {
 }
 export const walkable = (x: number, z: number) => { const r = region(x, z); return r === "slate" || r === "tile"; };
 
+/** Where a visitor may go: the whole square, the streets around it and up the cathedral steps. Moves `p` back inside. */
+export function keepIn(p: P2, margin = 0) {
+  const x = PARK.x + STREET - 0.6 - margin, s = PARK.z + STREET + 1.6 - margin;
+  p.x = Math.max(-x, Math.min(x, p.x));
+  const ax = Math.abs(p.x), n = ax < 17 ? -37.4 : ax < ATRIUM.x ? ATRIUM.z0 + 0.4 : -(PARK.z + STREET);
+  p.z = Math.max(n + margin, Math.min(s, p.z));
+}
+/** Height of the cathedral steps in front of its doors. */
+export const steps = (x: number, z: number) => (z < CATHEDRAL.steps && Math.abs(x) < 18 ? Math.min(0.8, Math.ceil((CATHEDRAL.steps - z) / 0.35) * 0.16) : 0);
+
 export interface Ctx {
   quality: Quality;
   /** Seconds, shared by every moving shader. */

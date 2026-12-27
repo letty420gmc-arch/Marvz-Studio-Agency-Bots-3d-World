@@ -144,6 +144,13 @@ export async function signIn(email: string, password: string) {
   const { error } = await c.auth.signInWithPassword({ email, password });
   if (error) throw error;
 }
+/** Which agent or owner this sign-in is, as the CRM knows it. */
+export async function myCode(): Promise<string | null> {
+  const c = supabase(), uid = (await currentSession())?.user.id;
+  if (!c || !uid) return null;
+  const { data } = await c.from("agents").select("code").eq("auth_user_id", uid).limit(1);
+  return data?.[0]?.code ?? null;
+}
 export async function signOut() { await supabase()?.auth.signOut(); }
 
 // ---------------------------------------------------------------------------

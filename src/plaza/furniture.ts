@@ -467,6 +467,7 @@ export function buildFurniture(ctx: Ctx): THREE.Group {
     const park = (x: number, z: number, yaw: number) => {
       if (r() < 0.2) return;
       const van = r() < 0.32, taxi = !van && r() < 0.35, s = van ? 1.02 : 0.98 + r() * 0.05, j = (r() - 0.5) * 0.5, X = x + Math.sin(yaw) * j, Z = z + Math.cos(yaw) * j;
+      nav.solid(X, Z, 0.9, 2.15, yaw);
       kinds[van ? 1 : 0].push({ m: at(X, 0, Z, yaw + (r() - 0.5) * 0.03, s), c: taxi ? 0xf0efe9 : paints[Math.floor(r() * paints.length)] });
       if (taxi) small.add(new RoundedBoxGeometry(0.62, 0.17, 0.2, 1, 0.03).translate(0, 1.52 * s, -0.25), 0xf2c21a, [0.5, 0, 0.25, 0], at(X, 0, Z, yaw)).add(new THREE.BoxGeometry(1.79, 0.1, 2.2).translate(0, 0.72 * s, 0), 0xe0b012, [0.5, 0, 0, 0], at(X, 0, Z, yaw));
     };

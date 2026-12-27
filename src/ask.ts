@@ -24,6 +24,12 @@ const IDEAS = {
   agency: ["What did you do today?", "What is blocking you right now?", "What should we do next, and why?"],
   gigs: ["Which gigs should we go for first?", "What is blocking you right now?", "What did you do today?"],
 };
+/** Jobs an agent can finish in writing, whoever answers for it. */
+const JOBS = {
+  agency: ["Write a short status report I can forward to the team.", "Plan your next three tasks, in order, with what you need for each.", "Draft the next message that has to go out, ready to copy."],
+  gigs: ["Rank the open gigs and say which to bid on today.", "Draft a proposal for the best open gig, ready to copy.", "Plan your next three tasks, in order, with what you need for each."],
+};
+const JOB = /^Job:\s*/;
 /** The plan bridge checks in every few seconds; two silent minutes means it is off. */
 const usable = (c: Connection) => c.kind === "api_key" || (!!c.bridge_seen_at && Date.now() - +new Date(c.bridge_seen_at) < 120_000);
 const waiting = (p: Prompt) => (p.status === "queued" || p.status === "running") && Date.now() - +new Date(p.created_at) < (p.route === "chat" ? 864e5 : 12 * 60_000);
@@ -41,6 +47,8 @@ export class AskPanel {
   private threads = new Map<string, Prompt[]>();
   private drafts = new Map<string, string>();
   private tab: "work" | "chat" = "work";
+  private kind: "ask" | "job" = "ask";
+  private wantFocus = false;
   private sending = false;
   private poll = 0;
   private refreshed = 0;
@@ -59,7 +67,8 @@ export class AskPanel {
     this.text.addEventListener("input", () => { if (this.agent) this.drafts.set(this.agent.code, this.text.value); this.controls(); });
     this.text.addEventListener("focus", () => this.hooks.attend(this.agent?.code ?? null));
     this.text.addEventListener("blur", () => this.hooks.attend(null));
-    this.select.addEventListener("change", () => { this.via = this.select.value; this.controls(); });
+    $("#ask-kind").addEventListener("click", (e) => { const k = (e.target as HTMLElement).dataset.kind; if (k) { this.kind = k as "ask" | "job"; this.render(); this.text.focus(); } });
+    this.select.addEventListener("change", () => { this.via = this.select.value; this.render(); });
     $("#ask-signin").addEventListener("click", () => this.hooks.signIn());
     $("#tabs").addEventListener("click", (e) => { const t = (e.target as HTMLElement).dataset.tab; if (t) { this.tab = t as "work" | "chat"; this.render(); } });
     this.chat.addEventListener("click", (e) => { const q = (e.target as HTMLElement).closest<HTMLElement>("[data-ask]")?.dataset.ask; if (q) void this.send(q); });
@@ -86,6 +95,12 @@ export class AskPanel {
     }
     this.render();
   }
+
+  /** Open the conversation with whoever's panel is showing, ready to type. */
+  compose() { this.tab = "chat"; this.wantFocus = !matchMedia("(pointer: coarse)").matches; this.render(); }
+
+  /** The job (or question) this agent still owes an answer to. */
+  owes(code: string) { return this.threads.get(code)?.filter(waiting).pop()?.prompt.replace(JOB, "") ?? null; }
 
   private askable() { return !!this.agent && this.agent.kind === "ai" && this.live && isMainCrm() && this.owner !== false; }
 
@@ -146,7 +161,7 @@ export class AskPanel {
   }
 
   private async send(question: string) {
-    const c = supabase(), q = question.trim(), agent = this.agent, era = this.era, via = this.route();
+    const said = question.trim(), c = supabase(), q = said && this.kind === "job" && !JOB.test(said) ? `Job: ${said}` : said, agent = this.agent, era = this.era, via = this.route();
     if (!c || !agent || !q || this.sending || !this.askable()) return;
     if (!via) { this.error("Connect an AI first."); return; }
     this.sending = true; this.tab = "chat"; this.error(""); this.render();
@@ -189,7 +204,8 @@ export class AskPanel {
     $("#detail-body").hidden = tab !== "work"; this.chat.hidden = tab !== "chat";
     $("#ask").hidden = !can;
     const signin = $("#ask-signin"); signin.hidden = !ai || this.live; signin.textContent = `Sign in to talk to ${a.name}`;
-    this.text.placeholder = `Message ${a.name}…`;
+    document.querySelectorAll<HTMLElement>("#ask-kind [data-kind]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.kind === this.kind)));
+    this.text.placeholder = this.kind === "job" ? `Give ${a.name} a job…` : `Message ${a.name}…`;
 
     const options = [
       ...(this.route() ? [] : [`<option value="">Nothing connected yet</option>`]),
@@ -198,6 +214,9 @@ export class AskPanel {
     ].join("");
     if (this.select.dataset.html !== options) { this.select.dataset.html = options; this.select.innerHTML = options; }
     this.select.value = this.route();
+    $("#ask-hint").textContent = this.route() === "chat" ? `Posted to ${a.name}'s own bot in team chat. It replies when it next checks there.`
+      : this.kind === "job" ? `${a.name} writes the work for you here. Nothing is changed in the CRM or sent to anyone.` : "";
+    if (this.wantFocus && can) { this.wantFocus = false; this.text.focus({ preventScroll: true }); }
     const link = $<HTMLAnchorElement>("#ask-connect"), href = crmLink("/connections");
     link.hidden = !href; if (href) link.href = href;
     this.controls();
@@ -211,8 +230,9 @@ export class AskPanel {
     else if (!this.ready) html = `<div class="chat-empty"><p>Prompting isn't switched on in the CRM yet. Once its latest update is live, you can talk to ${esc(a.name)} here.</p></div>`;
     else if (!rows) html = `<div class="chat-empty"><p>Loading…</p></div>`;
     else if (!rows.length && !this.sending) html = `<div class="chat-empty"><p>${esc(a.name)} answers as ${esc(a.title.toLowerCase())} and can see what is in the CRM right now. Answers are advice: nothing is changed or sent.</p>`
-      + IDEAS[currentOffice().team].map((q) => `<button class="idea" data-ask="${esc(q)}">${esc(q)}</button>`).join("") + `</div>`;
-    else html = rows.map((p) => `<div class="me">${esc(p.prompt)}</div>${reply(p, a)}`).join("");
+      + (this.connections.length ? "" : `<p class="no-ai">No AI is connected yet. Use <b>Connect AI</b> below to add DeepSeek, Claude, ChatGPT or another one, and ${esc(a.name)} answers within moments.</p>`)
+      + (this.kind === "job" ? JOBS : IDEAS)[currentOffice().team].map((q) => `<button class="idea" data-ask="${esc(q)}">${esc(q)}</button>`).join("") + `</div>`;
+    else html = rows.map((p) => `<div class="me">${JOB.test(p.prompt) ? `<i class="job">Job</i>` : ""}${esc(p.prompt.replace(JOB, ""))}</div>${reply(p, a)}`).join("");
     if (this.chat.dataset.html === html) return;
     this.chat.dataset.html = html; this.chat.innerHTML = html;
     this.chat.style.setProperty("--c", a.color);

@@ -30,17 +30,27 @@
     <div id="detail-body" role="tabpanel"></div>
     <div id="chat" role="tabpanel" aria-live="polite" hidden></div>
     <form id="ask" class="ask">
-      <textarea id="ask-text" rows="2" maxlength="8000" aria-label="Message"></textarea>
+      <div id="ask-kind" class="ask-kind"><button type="button" data-kind="ask">Ask</button><button type="button" data-kind="job">Give a job</button></div>
+      <textarea id="ask-text" rows="2" maxlength="7990" aria-label="Message"></textarea>
       <div class="ask-row">
         <select id="ask-via" aria-label="Answer with"></select>
-        <a id="ask-connect" class="ghost" target="_blank" rel="noopener" title="Add API keys or a paid plan in the CRM">Connect AI</a>
+        <a id="ask-connect" class="ghost" target="_blank" rel="noopener" title="Add DeepSeek, Claude, ChatGPT or another AI in the CRM">Connect AI</a>
         <button type="submit" aria-label="Send">Send</button>
       </div>
+      <p id="ask-hint" class="ask-hint"></p>
       <p id="ask-err" class="err" role="alert"></p>
     </form>
     <button id="ask-signin" class="ask-signin" hidden></button>
   </section>
   <section id="stats" class="crmview" aria-label="CRM view" hidden></section>
+
+  <button id="walk-btn" class="walk-btn" hidden>Walk the plaza</button>
+  <div id="walk" class="walk" hidden>
+    <nav id="walk-bar" class="walk-bar" aria-label="Go to an agent"><button id="walk-exit" class="exit">Stop walking</button><div id="walk-team"></div></nav>
+    <p id="walk-help" class="walk-help"></p>
+    <section id="walk-near" class="walk-near" aria-live="polite" hidden></section>
+    <div id="walk-stick" class="walk-stick" aria-hidden="true"><i></i></div>
+  </div>
 
   <footer class="feedbar"><h2>Live feed</h2><ul id="feed"></ul></footer>
 
