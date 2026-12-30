@@ -5,7 +5,7 @@ export const ES: Record<string, string> = {
   "Agents": "Agentes", "Agent": "Agente", "The squad": "El equipo", "Work": "Trabajo", "Chat": "Chat", "Ask": "Preguntar", "Give a job": "Dar una tarea",
   "Message": "Mensaje", "Answer with": "Responder con", "Connect AI": "Conectar IA", "Send": "Enviar",
   "Add DeepSeek, Claude, ChatGPT or another AI in the CRM": "Agrega DeepSeek, Claude, ChatGPT u otra IA en el CRM",
-  "Walk the plaza": "Recorrer la plaza", "Stop walking": "Dejar de caminar", "Go to an agent": "Ir con un agente", "Live feed": "En vivo",
+  "Walk the plaza": "Recorrer la plaza", "Stop walking": "Dejar de caminar", "Sideways": "De lado", "Upright": "Vertical", "Go to an agent": "Ir con un agente", "Live feed": "En vivo",
   "Sign in to Squad CRM": "Entrar a Squad CRM", "Email": "Correo", "Password": "Contraseña", "Sign in": "Entrar", "Sign out": "Salir",
   "Use the same email and password as the CRM. You see what your account can already see there.": "Usa el mismo correo y contraseña del CRM. Ves lo mismo que tu cuenta ya ve allí.",
   "Keep watching the demo": "Seguir viendo la demo", "Not now": "Ahora no", "Sign in to {0}": "Entrar a {0}",

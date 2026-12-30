@@ -96,6 +96,10 @@ cp .env.example .env.local   # optional: without it you get demo mode
 npm run dev
 ```
 
+## Phones on their side
+
+Held sideways, a phone gets a wide layout with the plaza filling the screen. **Sideways** turns it on phones whose rotation is locked too: Android turns the real screen, iPhones get the page drawn a quarter turn (`src/turn.ts`), which goes upright by itself while you type.
+
 ## Languages
 
 English and Spanish. The EN/ES button and the sign-in window switch it; the first visit follows the browser, and links from the CRM pass `?lang=`. The English text is the key: wrap new texts in `t("…")` and add the Spanish to `src/es.ts` (a test checks that none is missing). Agents' own words, activity summaries and sample data stay as written.

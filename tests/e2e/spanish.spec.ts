@@ -8,6 +8,7 @@ test.beforeEach(async ({ page }) => { await page.route("https://api.github.com/*
 test("every text in the code and the page has a Spanish translation", () => {
   const keys = ["ask", "data", "main", "roam", "stats", "world"].flatMap((f) =>
     [...readFileSync(`src/${f}.ts`, "utf8").matchAll(/\bt\(("(?:[^"\\]|\\.)*")/g)].map((m) => JSON.parse(m[1]) as string));
+  keys.push("Sideways", "Upright");
   const verbs = readFileSync("src/data.ts", "utf8").split("ACTION_VERB: Record")[1].split("};")[0];
   keys.push(...[...verbs.matchAll(/: "([^"]+)"/g)].map((m) => m[1]));
   const html = readFileSync("index.html", "utf8").split("<body>")[1];

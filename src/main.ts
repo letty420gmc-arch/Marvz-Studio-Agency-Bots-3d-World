@@ -1,4 +1,5 @@
 import "./style.css";
+import { turn } from "./turn";
 import { World, esc } from "./world";
 import {
   type Activity, type AgentState, type Mode, type Snapshot,
@@ -325,6 +326,9 @@ async function walk() {
 }
 
 // ---------------------------------------------------------------- boot
+$("#turn-btn").addEventListener("click", (e) => { (e.currentTarget as HTMLElement).blur(); void turn(); });
+addEventListener("resize", () => { $("#turn-btn span").textContent = t(document.documentElement.hasAttribute("data-sideways") ? "Upright" : "Sideways"); });
+
 async function boot() {
   translatePage();
   world = new World($("#scene"));

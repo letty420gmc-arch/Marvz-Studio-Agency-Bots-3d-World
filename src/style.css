@@ -164,7 +164,7 @@ dialog button:disabled { opacity: 0.6; }
 @keyframes flash { from { color: var(--text); } }
 
 /* Phone: roster becomes a strip, details a bottom sheet, feed hides */
-@media (max-width: 760px) {
+:where([data-size="phone"]) {
   .top { height: 50px; }
   .status { flex-shrink: 0; }
   #auth { padding: 5px 9px; font-size: 12px; }
@@ -241,7 +241,7 @@ dialog button:disabled { opacity: 0.6; }
 .workload .num b { font-variant-numeric: tabular-nums; } .workload .num small { color: var(--dim); font-size: 10.5px; }
 .menu button small { margin-left: auto; color: var(--dim); font-size: 11px; padding-left: 10px; }
 @media (max-width: 1100px) { .tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); } .cols { grid-template-columns: 1fr; } }
-@media (max-width: 760px) {
+:where([data-size="phone"]) {
   .crmview { left: 8px; right: 8px; top: 66px; bottom: 116px; padding: 14px; }
   .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .stats-btn { padding: 5px 9px; font-size: 11px; }
@@ -289,7 +289,7 @@ dialog button:disabled { opacity: 0.6; }
 .dots b { width: 6px; height: 6px; border-radius: 50%; background: currentColor; animation: dot 1.2s infinite; }
 .dots b:nth-child(2) { animation-delay: 0.2s; } .dots b:nth-child(3) { animation-delay: 0.4s; }
 @keyframes dot { 0%, 60%, 100% { opacity: 0.25; } 30% { opacity: 1; } }
-@media (max-width: 760px) {
+:where([data-size="phone"]) {
   .drawer { height: 56vh; height: 56dvh; padding: 14px; }
   .ask textarea { font-size: 16px; }
   .tabs { margin-bottom: 10px; }
@@ -336,7 +336,7 @@ dialog button:disabled { opacity: 0.6; }
   .walk-stick i { width: 50px; height: 50px; border-radius: 50%; background: rgba(255, 255, 255, 0.88); pointer-events: none; }
   .walk-near { bottom: 160px; }
 }
-@media (max-width: 760px) {
+:where([data-size="phone"]) {
   .walk-btn { bottom: 118px; }
   .walk-bar { top: 70px; left: 10px; right: 10px; }
   .walk-help { top: 114px; left: 10px; }
@@ -349,10 +349,57 @@ dialog button:disabled { opacity: 0.6; }
 .lang { color: var(--text); font-size: 12px; font-weight: 600; }
 #login .lang { align-self: center; border-color: transparent; color: var(--muted); }
 #login .lang { display: block; margin: 0 auto; }
-@media (max-width: 760px) {
+:where([data-size="phone"]) {
   .top { gap: 6px; }
   .top .hex { display: none; }
   .top .lang { padding: 5px 7px; }
   .stats-btn { padding: 5px 8px; }
   .top .kpis:empty { display: none; }
 }
+
+/* Turned sideways */
+[data-turned] body { position: fixed; top: 0; left: var(--w); width: var(--h); height: var(--w); transform-origin: 0 0; transform: rotate(90deg); }
+.turn-btn { display: none; position: fixed; z-index: 3; align-items: center; gap: 6px; border: 1px solid var(--line); border-radius: 999px; padding: 9px 13px; background: var(--panel); font-size: 13px; font-weight: 500; }
+.turn-btn svg { width: 18px; height: 18px; }
+@media (pointer: coarse) {
+  [data-size="phone"] .turn-btn { display: flex; right: 10px; bottom: 119px; }
+  [data-size="phone"] [data-walk] .turn-btn { bottom: 24px; }
+  [data-size="land"][data-sideways] .turn-btn { display: flex; right: 10px; bottom: 74px; }
+  [data-size="land"][data-sideways] [data-walk] .turn-btn { top: 8px; bottom: auto; padding: 7px 11px; }
+}
+[data-size] body:has(.drawer.open) .turn-btn, [data-size] body:has(.crmview:not([hidden])) .turn-btn { display: none; }
+
+/* A phone on its side: little height, so the plaza gets the whole screen and everything else keeps to the edges */
+[data-size="land"] {
+  .top { top: 6px; left: 8px; right: 8px; height: 44px; gap: 8px; padding: 0 10px; }
+  .hex, .brand p, #note, .feedbar { display: none; }
+  .brand h1 { font-size: 13px; }
+  .kpis { margin-left: 0; flex: 1; min-width: 0; }
+  .kpi { padding: 0 8px; } .kpi b { font-size: 13px; line-height: 1.2; } .kpi small { font-size: 9px; }
+  .stats-btn, #auth, .top .lang { padding: 5px 9px; font-size: 12px; }
+  .status { flex-shrink: 0; margin-left: 0; }
+  .panel { top: auto; bottom: 8px; left: 8px; right: 8px; width: auto; height: 56px; padding: 6px; overflow-x: auto; overflow-y: hidden; }
+  .panel h2, .card .doing, .card .who small { display: none; }
+  #roster { flex-direction: row; }
+  .card { min-width: max-content; padding: 5px 9px; align-items: center; }
+  .card .avatar { grid-row: auto; width: 28px; height: 28px; }
+  .tag small { display: none; }
+  .drawer { top: 56px; bottom: 8px; right: 8px; left: auto; width: min(360px, 46%); height: auto; padding: 12px; z-index: 3; }
+  .avatar.big { width: 34px; height: 34px; }
+  .desc { display: none; }
+  .tabs { margin-bottom: 8px; }
+  .ask textarea { font-size: 16px; }
+  .crmview { left: 8px; right: 8px; top: 56px; bottom: 8px; padding: 12px; }
+  .walk-btn { bottom: 74px; padding: 9px 18px; }
+  body:has(.drawer.open) .walk-btn { display: none; }
+  .walk-bar { top: 8px; left: 8px; right: 8px; }
+  [data-walk] .top { display: none; }
+  [data-walk] .drawer { top: 8px; bottom: 8px; }
+  .walk-help { top: 52px; left: 8px; }
+  .walk-near { left: auto; right: 10px; bottom: 10px; transform: none; width: min(330px, 44%); padding: 10px 12px; }
+  .walk-near p { margin: 4px 0 8px; -webkit-line-clamp: 1; }
+  .walk-near p.last { display: none; }
+  .walk-stick { left: 26px; bottom: 20px; }
+  #login { max-height: calc(100dvh - 12px); overflow-y: auto; }
+}
+[data-size="land"][data-sideways] .walk-bar { right: 116px; }

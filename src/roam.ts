@@ -1,6 +1,7 @@
 /** Walking the plaza yourself: keys, thumb stick, the row of agents to walk to, and the card of whoever is next to you. */
 import { t } from "./i18n";
 import { type AgentState, STATUS_LABEL } from "./data";
+import { centre } from "./turn";
 import { type World, esc } from "./world";
 
 export interface RoamHooks {
@@ -25,6 +26,7 @@ export class Roam {
   private helped = 0;
 
   constructor(private world: World, private hooks: RoamHooks) {
+    addEventListener("resize", () => this.release());
     world.onWalk = (on) => this.toggle(on);
     world.onNear = (code) => { this.near = code; this.card(); };
     $("#walk-btn").addEventListener("click", (e) => { (e.currentTarget as HTMLElement).blur(); hooks.start(); });
@@ -43,7 +45,7 @@ export class Roam {
 
     const pad = $("#walk-stick");
     pad.addEventListener("pointerdown", (e) => {
-      const b = pad.getBoundingClientRect(); this.stick = { id: e.pointerId, x: b.left + b.width / 2, y: b.top + b.height / 2 };
+      this.stick = { id: e.pointerId, ...centre(pad) };
       pad.setPointerCapture(e.pointerId); this.tilt(e);
     });
     pad.addEventListener("pointermove", (e) => this.tilt(e));
@@ -90,7 +92,7 @@ export class Roam {
     const on = this.world.walking, open = $("#detail").classList.contains("open");
     $("#walk-btn").hidden = on || !states.some((s) => s.agent.kind === "human");
     if (!on) return;
-    this.world.cover(open ? $("#detail").offsetHeight / innerHeight : 0);
+    this.world.cover(open ? $("#detail").offsetHeight / $("#scene").clientHeight : 0);
     const me = this.world.whereabouts().find((w) => w.me)?.code, sel = open ? $("#detail h2")?.textContent : null;
     set($("#walk-team"), states.filter((s) => s.agent.code !== me).map((s) =>
       `<button data-go="${esc(s.agent.code)}" class="st-${s.status} ${s.agent.name === sel ? "on" : ""}" style="--c:${esc(s.agent.color)}" title="${esc(s.statusText)}"><i></i>${esc(s.agent.name)}</button>`).join(""));

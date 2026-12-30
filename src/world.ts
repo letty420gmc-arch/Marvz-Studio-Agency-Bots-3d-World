@@ -34,6 +34,8 @@ const radiusOf = (code: string) => (role(code) === "top_g" ? 3.4 : 2.7);
 const WALK = 1.15, CARRY = 1.7;
 /** You, walking the plaza: pace, running pace, and how close is close enough to talk. */
 const STROLL = 2.5, RUN = 4.6, NEAR = 3.2;
+/** The agent panel is a sheet at the bottom (upright phones) rather than at the side. */
+const sheet = () => document.documentElement.dataset.size === "phone";
 /** The stations in front, the cathedral towering behind them, both clear of the panels at the edges of the screen. */
 const HOME_VIEW = { pos: new THREE.Vector3(-2.5, 16.5, 41), target: new THREE.Vector3(-3, 6.5, -3) };
 /** Upright phones: closer in, with a wider lens. */
@@ -709,7 +711,7 @@ export class World {
     const { rig, camera } = this, p = this.me!.bot.position, open = this.selected ? 1 : 0;
     rig.focus.lerp(p, 1 - Math.exp(-dt * 12)); rig.blend = Math.min(1, rig.blend + dt / 1.1);
     // With a panel open, aim beside the two of you (on phones: slide the picture up above it), so it doesn't cover anyone.
-    const phone = this.size.w <= 760, side = open && !phone ? 0.75 : 0, right = { x: Math.cos(rig.yaw), z: -Math.sin(rig.yaw) };
+    const phone = sheet(), side = open && !phone ? 0.75 : 0, right = { x: Math.cos(rig.yaw), z: -Math.sin(rig.yaw) };
     const T = this.aimAt.set(rig.focus.x + right.x * side, rig.focus.y + 1.55, rig.focus.z + right.z * side), at = { x: 0, z: 0 };
     const up = phone ? open * rig.drop * 0.38 : 0; rig.lift += (up - rig.lift) * (1 - Math.exp(-dt * 5));
     if (rig.lift > 0.002) camera.setViewOffset(this.size.w, this.size.h, 0, this.size.h * rig.lift, this.size.w, this.size.h); else if (camera.view?.enabled) camera.clearViewOffset();
@@ -753,7 +755,7 @@ export class World {
       st.tag.classList.add("sel"); st.waveUntil = this.now + 1500;
       const p = st.bot.position; this.followed.copy(p);
       // Frame the agent left of centre so the detail panel doesn't cover it (above the sheet on phones).
-      this.camGoal = this.host.clientWidth > 760
+      this.camGoal = !sheet()
         ? { pos: new THREE.Vector3(p.x + 1.8, 3.6, p.z + 7.2), target: new THREE.Vector3(p.x + 0.4, 1.1, p.z) }
         : { pos: new THREE.Vector3(p.x + 0.8, 3.4, p.z + 6.6), target: new THREE.Vector3(p.x, 0.05, p.z + 2.65) };
     }
@@ -761,8 +763,7 @@ export class World {
   }
 
   private pick(e: MouseEvent) {
-    const rect = this.renderer.domElement.getBoundingClientRect();
-    const m = new THREE.Vector2(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1);
+    const m = new THREE.Vector2((e.clientX / this.size.w) * 2 - 1, -(e.clientY / this.size.h) * 2 + 1);
     this.ray.setFromCamera(m, this.camera);
     // Simple stand-ins (a box per person, desk and display, a disc per deck) instead of every triangle.
     let best: { code: string; d: number } | null = null;
