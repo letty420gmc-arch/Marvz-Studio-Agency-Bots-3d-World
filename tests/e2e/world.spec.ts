@@ -434,7 +434,7 @@ test.describe("walking the plaza yourself", () => {
     if (phone(page)) await page.locator('#walk-near [data-open="talk"]').click(); else await page.keyboard.press("e");
     await expect(page.locator("#walk-near")).toBeHidden();
     await page.locator('#ask-kind [data-kind="job"]').click();
-    await expect(page.locator("#ask-hint")).toContainText("Nothing is changed in the CRM");
+    await expect(page.locator("#ask-hint")).toContainText("does its part of the work in the CRM");
     const still = (await me(page))!;
     await page.locator("#ask-text").pressSequentially("Add wasd leads"); // letters go in the box, not to your feet
     await live(page, 1);
@@ -444,8 +444,11 @@ test.describe("walking the plaza yourself", () => {
     expect(crm.asked).toEqual([{ p_agent: "hunter", p_prompt: "Job: Add wasd leads", p_route: "ai", p_connection: "k1", p_source: "world" }]);
     await page.locator("#detail .x").click();
     await expect(page.locator("#walk-near")).toContainText("Working on what you asked: Add wasd leads");
-    crm.answer({ status: "done", answer: "Here are the leads.", model: "test-model" });
+    crm.answer({ status: "done", answer: "Here are the leads.", model: "test-model", actions: [{ tool: "find_leads", writes: false, ok: true },
+      { tool: "create_lead", writes: true, ok: true, about: "SQ-9 Joe <b>" }, { tool: "create_lead", writes: true, ok: false, about: "Cafe Cruz", error: "excluded_region" }] });
     await expect(page.locator(".bubble.show", { hasText: "Here are the leads." })).toHaveCount(1);
+    await page.locator('#walk-near [data-open="talk"]').click();
+    await expect(page.locator(".did li")).toHaveText(["Added a lead · SQ-9 Joe <b>", "Added a lead · Cafe Cruz · Refused: in a region we don't work in"]);
     expect(errors).toEqual([]);
   });
 

@@ -44,7 +44,7 @@ Click an agent and write in the box at the bottom of its panel. It stops, faces 
 - Only the two owners can prompt agents; the database enforces it. Everyone else sees the panel without the box.
 - It needs the CRM's `ask_agents` migration and the `squad-ai` Edge Function (see the CRM's README). Until those are live, the Chat tab says so.
 
-- **Ask / Give a job** switches between a question and a job. A job is stored with `Job:` in front, so it reads the same on the CRM's Ask page and in team chat. An AI connection writes the work (a draft, a plan, a list) as the answer; it can't change the CRM. The team chat route posts it there and shows the agent's reply (needs an API key marked **answers team chat** in the CRM).
+- **Ask / Give a job** switches between a question and a job. A job is stored with `Job:` in front, so it reads the same on the CRM's Ask page and in team chat. With an API key the agent does its part of the work in the CRM (adds leads, writes drafts, makes quotes) and the answer lists what was done; it can't approve or send anything. A plan connection only writes the work out. The team chat route posts it there and shows the agent's reply (needs an API key marked **answers team chat** in the CRM).
 
 ## Walking the plaza yourself
 

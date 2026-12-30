@@ -12,6 +12,8 @@ interface Connection {
 interface Prompt {
   id: string; agent_code: string; route: "ai" | "chat"; prompt: string; status: "queued" | "running" | "done" | "error";
   answer: string | null; error: string | null; model: string | null; created_at: string;
+  /** What the agent did in the CRM while answering. */
+  actions?: { tool: string; writes: boolean; ok: boolean; about?: string; error?: string }[];
 }
 export interface AskHooks {
   signIn(): void;
@@ -30,6 +32,44 @@ const JOBS = {
   agency: ["Write a short status report I can forward to the team.", "Plan your next three tasks, in order, with what you need for each.", "Draft the next message that has to go out, ready to copy."],
   gigs: ["Rank the open gigs and say which to bid on today.", "Draft a proposal for the best open gig, ready to copy.", "Plan your next three tasks, in order, with what you need for each."],
 };
+/** A first job for each agent, one it can really finish in the CRM. */
+const FIRST: Record<string, string> = {
+  hunter: "Find 5 cafés in Austin, Texas without a website and add them as leads.",
+  jordan: "Screen the new leads and write a first message for the ones that fit.",
+  quinn: "Make a quote for the lead that is closest to buying.",
+  dana: "Check every project and tell me what is late.",
+  top_g: "Go through the pipeline, find what is stuck and flag it.",
+  gig_scout: "Which open gigs are missing facts? Fill in what you can.",
+  gig_qualifier: "Score every new gig and pass or drop it.",
+  gig_bidder: "Write a proposal for the best qualified gig.",
+  gig_lead: "Look at the open gigs and tell the team what to do today.",
+};
+const DID: Record<string, string> = {
+  create_lead: "Added a lead",
+  update_lead: "Updated a lead",
+  set_lead_hold: "Changed a hold",
+  screen_lead: "Screened a lead",
+  create_draft: "Wrote a draft",
+  revise_draft: "Rewrote a draft",
+  create_follow_up: "Wrote a follow-up",
+  submit_draft_batch: "Handed drafts to Marvin",
+  add_discovery_note: "Saved a note",
+  create_deal: "Made a quote",
+  create_proposal: "Wrote a proposal",
+  create_scope: "Wrote a scope of work",
+  create_project: "Started a project",
+  update_milestone: "Moved a milestone",
+  add_lesson: "Saved a lesson",
+  update_escalation: "Handled an escalation",
+  request_recheck: "Asked for a recheck",
+  raise_escalation: "Raised an escalation",
+  create_gigs_bulk: "Added gigs",
+  update_gig: "Updated a gig",
+  qualify_gig: "Scored a gig",
+  write_gig_proposal: "Wrote a gig proposal",
+  post_message: "Posted in team chat",
+};
+const REFUSED: Record<string, string> = { duplicate: "already in the CRM", do_not_contact: "on the do-not-contact list", excluded_region: "in a region we don't work in" };
 const JOB = /^Job:\s*/;
 /** The plan bridge checks in every few seconds; two silent minutes means it is off. */
 const usable = (c: Connection) => c.kind === "api_key" || (!!c.bridge_seen_at && Date.now() - +new Date(c.bridge_seen_at) < 120_000);
@@ -126,7 +166,7 @@ export class AskPanel {
       const keep = this.via === "chat" || this.connections.some((x) => x.id === this.via);
       if (!keep || !this.via) this.via = (this.connections.find((x) => x.is_default && usable(x)) ?? this.connections.find(usable))?.id ?? "chat";
     }
-    const { data, error } = await c.from("agent_prompts").select("id,agent_code,route,prompt,status,answer,error,model,created_at")
+    const { data, error } = await c.from("agent_prompts").select("id,agent_code,route,prompt,status,answer,error,model,created_at,actions")
       .eq("agent_code", code).order("created_at", { ascending: false }).limit(30);
     if (era !== this.era) return;
     if (error) this.error(error.message);
@@ -151,7 +191,7 @@ export class AskPanel {
     if (!due.length) return;
     const era = this.era;
     this.poll = window.setTimeout(async () => {
-      const { data } = await supabase()!.from("agent_prompts").select("id,agent_code,route,prompt,status,answer,error,model,created_at").in("id", due.map((p) => p.id));
+      const { data } = await supabase()!.from("agent_prompts").select("id,agent_code,route,prompt,status,answer,error,model,created_at,actions").in("id", due.map((p) => p.id));
       if (era !== this.era) return;
       for (const code of new Set(due.map((p) => p.agent_code))) {
         const now = new Map(((data ?? []) as Prompt[]).map((p) => [p.id, p]));
@@ -216,7 +256,7 @@ export class AskPanel {
     if (this.select.dataset.html !== options) { this.select.dataset.html = options; this.select.innerHTML = options; }
     this.select.value = this.route();
     $("#ask-hint").textContent = this.route() === "chat" ? t("Posted to team chat, where {0} answers and the whole team can read it.", a.name)
-      : this.kind === "job" ? t("{0} writes the work for you here. Nothing is changed in the CRM or sent to anyone.", a.name) : "";
+      : this.kind === "job" ? (this.connections.find((c) => c.id === this.route())?.kind === "plan" ? t("{0} writes the work for you here. Nothing is changed in the CRM or sent to anyone.", a.name) : t("{0} does its part of the work in the CRM. Nothing is sent to anyone outside, and only Marvin approves.", a.name)) : "";
     if (this.wantFocus && can) { this.wantFocus = false; this.text.focus({ preventScroll: true }); }
     const link = $<HTMLAnchorElement>("#ask-connect"), href = crmLink("/connections");
     link.hidden = !href; if (href) link.href = href;
@@ -230,9 +270,9 @@ export class AskPanel {
     if (!this.live) html = `<div class="chat-empty"><p>${t("Sign in with your CRM account to give {0} a prompt. It answers with what is in the CRM right now.", esc(a.name))}</p></div>`;
     else if (!this.ready) html = `<div class="chat-empty"><p>${t("Prompting isn't switched on in the CRM yet. Once its latest update is live, you can talk to {0} here.", esc(a.name))}</p></div>`;
     else if (!rows) html = `<div class="chat-empty"><p>${t("Loading…")}</p></div>`;
-    else if (!rows.length && !this.sending) html = `<div class="chat-empty"><p>${t("{0} answers as {1} and can see what is in the CRM right now. Answers are advice: nothing is changed or sent.", esc(a.name), esc(t(a.title).toLowerCase()))}</p>`
+    else if (!rows.length && !this.sending) html = `<div class="chat-empty"><p>${t("{0} answers as {1}, sees the CRM right now and can do its own part of the work in it. Nothing is sent to anyone outside, and only Marvin approves.", esc(a.name), esc(t(a.title).toLowerCase()))}</p>`
       + (this.connections.length ? "" : `<p class="no-ai">${t("No AI is connected yet. Use <b>Connect AI</b> below to add DeepSeek, Claude, ChatGPT or another one, and {0} answers within moments.", esc(a.name))}</p>`)
-      + (this.kind === "job" ? JOBS : IDEAS)[currentOffice().team].map((q) => t(q)).map((q) => `<button class="idea" data-ask="${esc(q)}">${esc(q)}</button>`).join("") + `</div>`;
+      + [...(this.kind === "job" && FIRST[a.code] ? [FIRST[a.code]] : []), ...(this.kind === "job" ? JOBS : IDEAS)[currentOffice().team]].map((q) => t(q)).map((q) => `<button class="idea" data-ask="${esc(q)}">${esc(q)}</button>`).join("") + `</div>`;
     else html = rows.map((p) => `<div class="me">${JOB.test(p.prompt) ? `<i class="job">${t("Job")}</i>` : ""}${esc(p.prompt.replace(JOB, ""))}</div>${reply(p, a)}`).join("");
     if (this.chat.dataset.html === html) return;
     this.chat.dataset.html = html; this.chat.innerHTML = html;
@@ -245,10 +285,12 @@ export class AskPanel {
 
 function reply(p: Prompt, a: Agent) {
   const meta = `<small>${timeAgo(p.created_at)}${p.route === "chat" ? ` · ${t("team chat")}` : p.model ? ` · ${esc(p.model)}` : ""}</small>`;
-  if (p.status === "done") return `<div class="reply">${format(p.answer ?? "")}${meta}</div>`;
-  if (p.status === "error") return `<div class="reply bad" role="alert"><p>${esc(p.error ?? t("Something went wrong."))}</p><button class="again" data-ask="${esc(p.prompt)}">${t("Ask again")}</button>${meta}</div>`;
+  const did = (p.actions ?? []).filter((x) => x.writes).map((x) => `<li class="${x.ok ? "ok" : "no"}">${esc(t(DID[x.tool] ?? x.tool))}${x.about ? ` · <b>${esc(x.about)}</b>` : ""}${x.ok ? "" : ` · ${esc(t("Refused: {0}", t(REFUSED[x.error ?? ""] ?? x.error ?? "")))}`}</li>`).join("");
+  const done = did ? `<ul class="did">${did}</ul>` : "";
+  if (p.status === "done") return `<div class="reply">${done}${format(p.answer ?? "")}${meta}</div>`;
+  if (p.status === "error") return `<div class="reply bad" role="alert">${done}<p>${esc(p.error ?? t("Something went wrong."))}</p><button class="again" data-ask="${esc(p.prompt)}">${t("Ask again")}</button>${meta}</div>`;
   if (!waiting(p)) return `<div class="reply"><p>${t("No reply came back.")}</p>${meta}</div>`;
-  return `<div class="reply"><p>${p.route === "chat" ? t("Posted in team chat. Waiting for {0} to answer.", esc(a.name)) : t("{0} is thinking", esc(a.name))} <span class="dots"><b></b><b></b><b></b></span></p></div>`;
+  return `<div class="reply">${done}<p>${p.route === "chat" ? t("Posted in team chat. Waiting for {0} to answer.", esc(a.name)) : p.actions?.length ? t("{0} is working", esc(a.name)) : t("{0} is thinking", esc(a.name))} <span class="dots"><b></b><b></b><b></b></span></p></div>`;
 }
 
 /** Plain text with **bold**, `code` and ``` blocks; everything is escaped first. */

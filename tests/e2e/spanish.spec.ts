@@ -11,6 +11,8 @@ test("every text in the code and the page has a Spanish translation", () => {
   keys.push("Sideways", "Upright");
   const verbs = readFileSync("src/data.ts", "utf8").split("ACTION_VERB: Record")[1].split("};")[0];
   keys.push(...[...verbs.matchAll(/: "([^"]+)"/g)].map((m) => m[1]));
+  const ask = readFileSync("src/ask.ts", "utf8"), lists = ask.slice(ask.indexOf("const FIRST"), ask.indexOf("const JOB"));
+  keys.push(...[...lists.matchAll(/: "([^"]+)"/g)].map((m) => m[1]));
   const html = readFileSync("index.html", "utf8").split("<body>")[1];
   keys.push(...[...html.matchAll(/>([^<>]*[A-Za-z]{2}[^<>]*)</g)].map((m) => m[1].trim()), ...[...html.matchAll(/(?:title|aria-label)="([^"]+)"/g)].map((m) => m[1]));
   expect(keys.length).toBeGreaterThan(200);

@@ -403,3 +403,10 @@ dialog button:disabled { opacity: 0.6; }
   #login { max-height: calc(100dvh - 12px); overflow-y: auto; }
 }
 [data-size="land"][data-sideways] .walk-bar { right: 116px; }
+
+/* What an agent did in the CRM */
+.did { list-style: none; margin: 0 0 8px; padding: 0; font-size: 12.5px; color: var(--muted); }
+.did li { padding: 2px 0 2px 18px; position: relative; overflow-wrap: anywhere; }
+.did li::before { content: "✓"; position: absolute; left: 0; color: var(--working); font-weight: 700; }
+.did li.no::before { content: "–"; color: var(--waiting); }
+.did b { color: var(--text); font-weight: 600; }
