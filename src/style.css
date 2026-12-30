@@ -344,3 +344,15 @@ dialog button:disabled { opacity: 0.6; }
   [data-walk]:has(.drawer.open) .walk-stick { display: none; }
   body:has(.drawer.open) .walk-btn { display: none; }
 }
+
+/* English / Spanish */
+.lang { color: var(--text); font-size: 12px; font-weight: 600; }
+#login .lang { align-self: center; border-color: transparent; color: var(--muted); }
+#login .lang { display: block; margin: 0 auto; }
+@media (max-width: 760px) {
+  .top { gap: 6px; }
+  .top .hex { display: none; }
+  .top .lang { padding: 5px 7px; }
+  .stats-btn { padding: 5px 8px; }
+  .top .kpis:empty { display: none; }
+}

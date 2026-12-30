@@ -1,3 +1,4 @@
+import { t } from "./i18n";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
@@ -388,13 +389,13 @@ export class World {
     g.fillStyle = "#0d1120"; g.fillRect(0, 0, 512, 288);
     g.fillStyle = state.agent.color; g.fillRect(0, 0, 512, 6);
     g.font = "600 26px system-ui, sans-serif"; g.fillStyle = "#e8eaf2";
-    g.fillText(clip(g, `${state.agent.name} · ${state.agent.title}`, since ? 340 : 470), 20, 44);
+    g.fillText(clip(g, `${state.agent.name} · ${t(state.agent.title)}`, since ? 340 : 470), 20, 44);
     g.font = "500 22px system-ui, sans-serif";
     g.fillStyle = "#" + STATUS_COLOR[state.status].toString(16).padStart(6, "0");
     g.fillText("● " + clip(g, state.statusText, 440), 20, 84);
     if (since) {
       g.font = "500 18px system-ui, sans-serif"; g.fillStyle = "#9aa3c0";
-      g.fillText(`On task ${since}`, 372, 44);
+      g.fillText(t("On task {0}", since), 372, 44);
     }
     g.font = "18px ui-monospace, monospace"; g.fillStyle = "#9aa3c0";
     rows.forEach((a, i) => g.fillText(clip(g, "› " + a.summary, 472), 20, 124 + i * 27));
@@ -427,7 +428,7 @@ export class World {
     const st = this.stations.get(code);
     if (!st || st.thinking === on) return;
     st.thinking = on;
-    if (on) this.bubble(st, `<i>Thinking</i><span class="dots"><b></b><b></b><b></b></span>`, 0);
+    if (on) this.bubble(st, `<i>${t("Thinking")}</i><span class="dots"><b></b><b></b><b></b></span>`, 0);
     else st.bubble.classList.remove("show");
   }
 
@@ -435,7 +436,7 @@ export class World {
     const st = this.stations.get(code);
     if (!st) return;
     st.waveUntil = this.now + 1800;
-    this.bubble(st, `<i>Answer</i><span>${esc(text)}</span>`, 9000);
+    this.bubble(st, `<i>${t("Answer")}</i><span>${esc(text)}</span>`, 9000);
   }
 
   /** The agent picks up a parcel and walks it over to the next station. */

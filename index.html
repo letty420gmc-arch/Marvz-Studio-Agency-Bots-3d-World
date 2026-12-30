@@ -20,6 +20,7 @@
     <div id="kpis" class="kpis"></div>
     <button id="stats-btn" class="ghost stats-btn" aria-pressed="false" title="The CRM's dashboard for this team">CRM view</button>
     <div class="status"><span id="mode" class="mode demo">DEMO</span><span id="note"></span></div>
+    <button class="ghost lang" data-lang="short"></button>
     <button id="auth" class="ghost" hidden></button>
   </header>
 
@@ -62,6 +63,7 @@
       <label>Password<input name="password" type="password" autocomplete="current-password" required /></label>
       <p id="login-err" class="err"></p>
       <div class="row"><button type="button" id="login-demo" class="ghost">Keep watching the demo</button><button type="submit">Sign in</button></div>
+      <button type="button" class="ghost lang" data-lang="full"></button>
     </form>
   </dialog>
   <script type="module" src="/src/main.ts"></script>

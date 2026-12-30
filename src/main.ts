@@ -9,6 +9,7 @@ import {
 import { statsHtml } from "./stats";
 import { AskPanel } from "./ask";
 import { Roam } from "./roam";
+import { LOCALE, t, translatePage } from "./i18n";
 
 const $ = <T extends HTMLElement>(sel: string) => document.querySelector(sel) as T;
 
@@ -41,7 +42,7 @@ const num = (n: number) => n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n);
 
 function renderKpis() {
   setHtml($("#kpis"), kpis(snap, states).map((k) =>
-    `<button class="kpi ${k.warn ? "warn" : ""}" data-stats title="Open the CRM view"><b>${esc(k.value)}</b><small>${esc(k.label)}</small></button>`).join(""));
+    `<button class="kpi ${k.warn ? "warn" : ""}" data-stats title="${t("Open the CRM view")}"><b>${esc(k.value)}</b><small>${esc(k.label)}</small></button>`).join(""));
 }
 
 /** The CRM view overlay: the same tiles, queue, funnel and workload as the CRM's own dashboard. */
@@ -56,9 +57,9 @@ function renderStats() {
 }
 function setStats(open: boolean) { statsOpen = open; $("#detail").classList.toggle("behind", open); syncUrl(); renderStats(); }
 $("#stats").addEventListener("click", (e) => {
-  const t = e.target as HTMLElement;
-  if (t.closest(".x")) { setStats(false); return; }
-  const agent = t.closest<HTMLElement>("[data-agent]")?.dataset.agent;
+  const el = e.target as HTMLElement;
+  if (el.closest(".x")) { setStats(false); return; }
+  const agent = el.closest<HTMLElement>("[data-agent]")?.dataset.agent;
   if (agent) { setStats(false); world.select(agent); }
 });
 $("#kpis").addEventListener("click", (e) => { if ((e.target as HTMLElement).closest("[data-stats]")) setStats(!statsOpen); });
@@ -74,8 +75,8 @@ function syncUrl() {
 
 function bars(daily: number[], color: string) {
   const max = Math.max(1, ...daily);
-  const days = daily.map((_, i) => new Date(Date.now() - (6 - i) * 86400000).toLocaleDateString(undefined, { weekday: "narrow" }));
-  return `<div class="bars">${daily.map((v, i) => `<div title="${v} actions"><i style="height:${Math.max(4, (v / max) * 100)}%;background:${color};opacity:${v ? 1 : 0.25}"></i><small>${days[i]}</small></div>`).join("")}</div>`;
+  const days = daily.map((_, i) => new Date(Date.now() - (6 - i) * 86400000).toLocaleDateString(LOCALE, { weekday: "narrow" }));
+  return `<div class="bars">${daily.map((v, i) => `<div title="${t("{0} actions", v)}"><i style="height:${Math.max(4, (v / max) * 100)}%;background:${color};opacity:${v ? 1 : 0.25}"></i><small>${days[i]}</small></div>`).join("")}</div>`;
 }
 
 function rhythm(hourly: number[], color: string) {
@@ -89,20 +90,20 @@ function rhythm(hourly: number[], color: string) {
       const w = hourly[h] + hourly[(h + 1) % 24] + hourly[(h + 2) % 24] + hourly[(h + 3) % 24];
       if (w > best) { best = w; at = h; }
     }
-    const fmt = (h: number) => new Date(2000, 0, 1, h % 24).toLocaleTimeString(undefined, { hour: "numeric" });
-    peak = `Busiest ${fmt(at)}–${fmt(at + 4)}`;
+    const fmt = (h: number) => new Date(2000, 0, 1, h % 24).toLocaleTimeString(LOCALE, { hour: "numeric" });
+    peak = t("Busiest {0}–{1}", fmt(at), fmt(at + 4));
   }
-  return `<div class="rhythm">${hourly.map((v, h) => `<i title="${h}:00 · ${v} actions" style="background:${color};opacity:${v ? 0.2 + 0.8 * v / max : 0.06}"></i>`).join("")}</div>
-    <div class="rhythm-axis"><span>12a</span><span>6a</span><span>12p</span><span>6p</span><span>${esc(peak || "No activity in 2 weeks")}</span></div>`;
+  return `<div class="rhythm">${hourly.map((v, h) => `<i title="${t("{0}:00 · {1} actions", h, v)}" style="background:${color};opacity:${v ? 0.2 + 0.8 * v / max : 0.06}"></i>`).join("")}</div>
+    <div class="rhythm-axis">${["12a", "6a", "12p", "6p"].map((h) => `<span>${t(h)}</span>`).join("")}<span>${esc(peak || t("No activity in 2 weeks"))}</span></div>`;
 }
 
 function renderRoster() {
   const order = ["top_g", "hunter", "jordan", "quinn", "dana", "gig_lead", "gig_scout", "gig_qualifier", "gig_bidder", "claude", "marvin", "letty"];
   const sorted = [...states].sort((a, b) => idx(order, a.agent.code) - idx(order, b.agent.code));
-  const html = !sorted.length ? `<p class="empty-office">No agents here yet. Sign in with this team's CRM account and its agents move in.</p>` : sorted.map((s) => `
+  const html = !sorted.length ? `<p class="empty-office">${t("No agents here yet. Sign in with this team's CRM account and its agents move in.")}</p>` : sorted.map((s) => `
     <button class="card ${s.agent.code === selected ? "sel" : ""} st-${s.status}" data-code="${s.agent.code}" style="--c:${s.agent.color}">
       <span class="avatar">${esc(s.agent.name.slice(0, 1))}</span>
-      <span class="who"><b>${esc(s.agent.name)}</b><small>${esc(s.agent.title)}</small></span>
+      <span class="who"><b>${esc(s.agent.name)}</b><small>${esc(t(s.agent.title))}</small></span>
       <span class="pill">${esc(STATUS_LABEL[s.status])}</span>
       <span class="doing">${esc(s.statusText)}</span>
     </button>`).join("");
@@ -118,30 +119,30 @@ function renderDetail() {
   const wasOpen = el.classList.contains("open");
   el.classList.add("open");
   const href = s.agent.code === "claude" ? "" : crmLink(`${snap.team === "gigs" ? "/gigs" : "/activity"}?agent=${encodeURIComponent(s.agent.code)}`);
-  const link = href ? `<a class="crm" href="${esc(href)}" target="_blank" rel="noopener">Open ${esc(s.agent.name)} in CRM ↗</a>` : "";
+  const link = href ? `<a class="crm" href="${esc(href)}" target="_blank" rel="noopener">${esc(t("Open {0} in CRM ↗", s.agent.name))}</a>` : "";
   if (setHtml($("#detail-head"), `
     <header style="--c:${s.agent.color}">
       <span class="avatar big">${esc(s.agent.name.slice(0, 1))}</span>
-      <div><h2>${esc(s.agent.name)}</h2><p>${esc(s.agent.title)} · ${s.agent.kind === "ai" ? "AI agent" : "Human"}</p></div>
-      <button class="x" aria-label="Close">✕</button>
+      <div><h2>${esc(s.agent.name)}</h2><p>${esc(t(s.agent.title))} · ${s.agent.kind === "ai" ? t("AI agent") : t("Human")}</p></div>
+      <button class="x" aria-label="${t("Close")}">✕</button>
     </header>`)) $("#detail-head .x").addEventListener("click", () => world.select(null));
   ask.show(s.agent, mode === "live");
   const html = `
     <div class="now st-${s.status}"><span class="pill">${esc(STATUS_LABEL[s.status])}</span><p>${esc(s.statusText)}</p>
-      <small>${s.onTaskSince ? `On this run of work for <b>${duration(s.onTaskSince)}</b> · ` : ""}${s.last ? `Last action ${timeAgo(s.last.created_at)}` : "No actions yet"}</small></div>
-    ${s.agent.description ? `<p class="desc">${esc(s.agent.description)}</p>` : ""}
-    <h3>Results</h3>
+      <small>${s.onTaskSince ? `${t("On this run of work for {0}", `<b>${duration(s.onTaskSince)}</b>`)} · ` : ""}${s.last ? t("Last action {0}", timeAgo(s.last.created_at)) : t("No actions yet")}</small></div>
+    ${s.agent.description ? `<p class="desc">${esc(t(s.agent.description))}</p>` : ""}
+    <h3>${t("Results")}</h3>
     <div class="stats">${s.stats.map((x) => `<div class="${x.warn ? "warn" : ""}"><b>${esc(String(x.value))}</b><small>${esc(x.label)}</small></div>`).join("")}
       <div class="${s.tokensToday === null ? "muted" : ""}"><b>${s.tokensToday === null ? "–" : num(s.tokensToday)}</b>
-        <small>${s.tokensToday === null ? (s.agent.kind === "ai" ? "Tokens: not reported yet" : "Tokens: n/a") : `Tokens today · ${num(s.tokensWeek ?? 0)} this week`}</small></div>
+        <small>${s.tokensToday === null ? (s.agent.kind === "ai" ? t("Tokens: not reported yet") : t("Tokens: n/a")) : t("Tokens today · {0} this week", num(s.tokensWeek ?? 0))}</small></div>
     </div>
-    <h3>Last 7 days</h3>${bars(s.daily, s.agent.color)}
-    <h3>When ${esc(s.agent.name)} works</h3>${rhythm(s.hourly, s.agent.color)}
-    ${s.upNext.length ? `<h3>Up next</h3><ul class="next">${s.upNext.map((n) => `<li class="${n.warn ? "warn" : ""}"><span>${esc(n.when)}</span>${esc(n.what)}</li>`).join("")}</ul>` : ""}
-    <h3>Recent work</h3>
+    <h3>${t("Last 7 days")}</h3>${bars(s.daily, s.agent.color)}
+    <h3>${esc(t("When {0} works", s.agent.name))}</h3>${rhythm(s.hourly, s.agent.color)}
+    ${s.upNext.length ? `<h3>${t("Up next")}</h3><ul class="next">${s.upNext.map((n) => `<li class="${n.warn ? "warn" : ""}"><span>${esc(n.when)}</span>${esc(n.what)}</li>`).join("")}</ul>` : ""}
+    <h3>${t("Recent work")}</h3>
     <ol class="log">${s.recent.length ? s.recent.map((a) => `
       <li><span>${esc(verb(a.action))}</span><p>${esc(a.summary)}</p><time>${timeAgo(a.created_at)}</time></li>`).join("")
-      : `<li class="empty">Nothing in the last two weeks.</li>`}</ol>
+      : `<li class="empty">${t("Nothing in the last two weeks.")}</li>`}</ol>
     ${link}`;
   const top = body.scrollTop;
   if (setHtml(body, html) && wasOpen) body.scrollTop = top;
@@ -153,7 +154,7 @@ const isMain = () => currentOffice().id === "agency";
 function renderFeed() {
   const all = [...snap.activity, ...(isMain() ? claude : [])].sort((a, b) => +new Date(b.created_at) - +new Date(a.created_at)).slice(0, 30);
   const color = (code: string | null) => states.find((s) => s.agent.code === code)?.agent.color ?? "#888";
-  const name = (code: string | null) => states.find((s) => s.agent.code === code)?.agent.name ?? code ?? "System";
+  const name = (code: string | null) => states.find((s) => s.agent.code === code)?.agent.name ?? code ?? t("System");
   setHtml($("#feed"), all.map((a) => `
     <li style="--c:${color(a.agent_code)}"><b>${esc(name(a.agent_code))}</b> ${esc(a.summary)} <time>${timeAgo(a.created_at)}</time></li>`).join(""));
 }
@@ -167,12 +168,12 @@ function setHtml(el: HTMLElement, html: string) {
 function setMode(m: Mode, note = "") {
   mode = m;
   const pill = $("#mode");
-  pill.textContent = m === "live" ? "LIVE" : "DEMO";
+  pill.textContent = m === "live" ? t("LIVE") : t("DEMO");
   document.body.dataset.mode = m;
   document.body.dataset.office = currentOffice().id;
   pill.className = `mode ${m}`;
   $("#note").textContent = note;
-  $("#auth").textContent = m === "live" ? "Sign out" : officeLive() ? "Sign in" : "";
+  $("#auth").textContent = m === "live" ? t("Sign out") : officeLive() ? t("Sign in") : "";
   $("#auth").hidden = !officeLive();
 }
 
@@ -188,13 +189,13 @@ function clearTimers() { timers.forEach(clearInterval); timers = []; unsubscribe
 
 async function startLive() {
   clearTimers();
-  $("#note").textContent = "Loading the CRM…";
+  $("#note").textContent = t("Loading the CRM…");
   snap = await loadLive();
-  setMode("live", "Connecting to realtime…");
+  setMode("live", t("Connecting to realtime…"));
   render();
   if (world.walking) void walk(); // you are yourself now, not the sample visitor
   unsubscribe = subscribeActivity(onNewActivity, (s) => {
-    $("#note").textContent = s === "SUBSCRIBED" ? "Streaming from Squad CRM" : `Realtime: ${s.toLowerCase()}`;
+    $("#note").textContent = s === "SUBSCRIBED" ? t("Streaming from Squad CRM") : t("Realtime: {0}", s.toLowerCase());
   });
   // Escalations, batches and leads aren't streamed, so refresh them every minute.
   timers.push(window.setInterval(async () => {
@@ -230,11 +231,11 @@ async function refreshClaude() {
 function openLogin(err = "") {
   const d = $<HTMLDialogElement>("#login");
   const o = currentOffice();
-  $("#login-title").textContent = `Sign in to ${o.name}`;
+  $("#login-title").textContent = t("Sign in to {0}", o.name);
   $("#login-sub").textContent = o.external
-    ? `Use the CRM account for ${o.name}'s team. This office keeps its own sign-in, so its agents never mix with another team's.`
-    : "Use the same email and password as the CRM. One sign-in opens every office your account can see; each office shows only its own team.";
-  $("#login-demo").textContent = o.demo ? "Keep watching the demo" : "Not now";
+    ? t("Use the CRM account for {0}'s team. This office keeps its own sign-in, so its agents never mix with another team's.", o.name)
+    : t("Use the same email and password as the CRM. One sign-in opens every office your account can see; each office shows only its own team.");
+  $("#login-demo").textContent = o.demo ? t("Keep watching the demo") : t("Not now");
   $("#login-err").textContent = err;
   if (!d.open) d.showModal();
 }
@@ -248,7 +249,7 @@ $("#login-form").addEventListener("submit", async (e) => {
     $<HTMLDialogElement>("#login").close();
     await startLive();
   } catch (err) {
-    $("#login-err").textContent = (err as Error).message;
+    $("#login-err").textContent = t((err as Error).message);
   } finally { btn.disabled = false; }
 });
 $("#login-demo").addEventListener("click", () => $<HTMLDialogElement>("#login").close());
@@ -263,7 +264,7 @@ function renderOfficeMenu() {
   $("#office-name").textContent = currentOffice().name;
   $("#office-menu").innerHTML = list.map((o, i) => `
     <div class="mi ${o.id === currentOffice().id ? "on" : ""}">
-      <button role="menuitem" data-office="${esc(o.id)}"><span class="sw sw${i % 4}"></span>${esc(o.name)}<small>${o.team === "gigs" ? "Gigs in the CRM" : o.external ? "Other CRM" : "Agency in the CRM"}</small></button>
+      <button role="menuitem" data-office="${esc(o.id)}"><span class="sw sw${i % 4}"></span>${esc(o.name)}<small>${o.team === "gigs" ? t("Gigs in the CRM") : o.external ? t("Other CRM") : t("Agency in the CRM")}</small></button>
     </div>`).join("");
 }
 $("#office-btn").addEventListener("click", (e) => {
@@ -276,10 +277,10 @@ $("#office-btn").addEventListener("click", (e) => {
 document.addEventListener("click", () => { $("#office-menu").hidden = true; });
 $("#office-menu").addEventListener("click", async (e) => {
   e.stopPropagation();
-  const t = (e.target as HTMLElement).closest("button") as HTMLButtonElement | null;
-  if (!t) return;
+  const el = (e.target as HTMLElement).closest("button") as HTMLButtonElement | null;
+  if (!el) return;
   $("#office-menu").hidden = true;
-  if (t.dataset.office && t.dataset.office !== currentOffice().id) await enterOffice(t.dataset.office);
+  if (el.dataset.office && el.dataset.office !== currentOffice().id) await enterOffice(el.dataset.office);
 });
 
 /** Move into an office: empty the plaza, load that team (its own session), re-theme the sky. */
@@ -291,22 +292,22 @@ async function enterOffice(id: string) {
   world.reset();
   ask.reset();
   world.setTheme(offices().findIndex((x) => x.id === o.id));
-  $("#roster-title").textContent = o.team === "gigs" ? "Job hunting team" : "The squad";
+  $("#roster-title").textContent = o.team === "gigs" ? t("Job hunting team") : t("The squad");
   selected = null;
   renderOfficeMenu();
   if (officeLive() && await currentSession()) {
     try { await startLive(); if (walking) await walk(); syncUrl(); return; }
-    catch (err) { if (o.demo) { startDemo("Couldn't load the CRM: " + (err as Error).message); return; } }
+    catch (err) { if (o.demo) { startDemo(t("Couldn't load the CRM: {0}", (err as Error).message)); return; } }
   }
   if (o.demo) {
-    startDemo(officeLive() ? "Sample data: sign in with your CRM account for live data" : "Sample data");
+    startDemo(officeLive() ? t("Sample data: sign in with your CRM account for live data") : t("Sample data"));
     if (walking) await walk();
     syncUrl();
   } else {
     clearTimers();
     snap = emptySnapshot();
-    setMode("demo", `Sign in with ${o.name}'s CRM account to bring its team in`);
-    $("#mode").textContent = "EMPTY";
+    setMode("demo", t("Sign in with {0}'s CRM account to bring its team in", o.name));
+    $("#mode").textContent = t("EMPTY");
     render();
   }
   if (officeLive()) openLogin();
@@ -325,6 +326,7 @@ async function walk() {
 
 // ---------------------------------------------------------------- boot
 async function boot() {
+  translatePage();
   world = new World($("#scene"));
   (window as unknown as { squadWorld: World }).squadWorld = world; // for tests and the browser console
   ask = new AskPanel({

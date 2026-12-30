@@ -1,4 +1,5 @@
 /** Walking the plaza yourself: keys, thumb stick, the row of agents to walk to, and the card of whoever is next to you. */
+import { t } from "./i18n";
 import { type AgentState, STATUS_LABEL } from "./data";
 import { type World, esc } from "./world";
 
@@ -78,8 +79,8 @@ export class Roam {
     if (on) {
       clearTimeout(this.helped); this.helped = window.setTimeout(() => { help.hidden = true; }, 14_000);
       const help = $("#walk-help"); help.hidden = false;
-      help.textContent = matchMedia("(pointer: coarse)").matches ? "Stick to walk, all the way out to run. Drag to look around. Tap someone to go to them."
-        : "WASD or arrows to walk, Shift to run. Drag to look around. Click someone to go to them, E to talk.";
+      help.textContent = matchMedia("(pointer: coarse)").matches ? t("Stick to walk, all the way out to run. Drag to look around. Tap someone to go to them.")
+        : t("WASD or arrows to walk, Shift to run. Drag to look around. Click someone to go to them, E to talk.");
     }
     this.hooks.changed();
   }
@@ -102,9 +103,9 @@ export class Roam {
     el.hidden = !s || !this.world.walking || $("#detail").classList.contains("open");
     if (!s || el.hidden) return;
     const job = this.hooks.owes(s.agent.code), ai = s.agent.kind === "ai", keys = !matchMedia("(pointer: coarse)").matches;
-    set(el, `<header class="st-${s.status}"><b style="color:${esc(s.agent.color)}">${esc(s.agent.name)}</b><small>${esc(s.agent.title)}</small><span class="pill">${esc(STATUS_LABEL[s.status])}</span></header>
-      <p>${esc(job ? `Working on what you asked: ${job}` : s.statusText)}</p>${!job && s.last && s.last.summary !== s.statusText ? `<p class="last">Latest: ${esc(s.last.summary)}</p>` : ""}
-      <div>${ai ? `<button data-open="talk" class="go">Talk or give a job${keys ? " <kbd>E</kbd>" : ""}</button>` : ""}<button data-open="work">See their work</button></div>`);
+    set(el, `<header class="st-${s.status}"><b style="color:${esc(s.agent.color)}">${esc(s.agent.name)}</b><small>${esc(t(s.agent.title))}</small><span class="pill">${esc(STATUS_LABEL[s.status])}</span></header>
+      <p>${esc(job ? t("Working on what you asked: {0}", job) : s.statusText)}</p>${!job && s.last && s.last.summary !== s.statusText ? `<p class="last">${esc(t("Latest: {0}", s.last.summary))}</p>` : ""}
+      <div>${ai ? `<button data-open="talk" class="go">${t("Talk or give a job")}${keys ? " <kbd>E</kbd>" : ""}</button>` : ""}<button data-open="work">${t("See their work")}</button></div>`);
   }
 }
 

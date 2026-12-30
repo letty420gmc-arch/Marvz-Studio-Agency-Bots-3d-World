@@ -1,3 +1,4 @@
+import { LOCALE, chosen, t } from "./i18n";
 import { createClient, type SupabaseClient, type Session } from "@supabase/supabase-js";
 import demo from "./demo.json";
 import { demoGigs } from "./demo-gigs";
@@ -87,7 +88,7 @@ const AGENCY_OFFICE: Office = {
   id: "agency", name: (import.meta.env.VITE_OFFICE_NAME as string | undefined) ?? "Marvz Studio", team: "agency",
   url: URL ?? "", key: KEY ?? "", demo: true,
 };
-const GIGS_OFFICE: Office = { id: "gigs", name: "Job Hunting Office", team: "gigs", url: URL ?? "", key: KEY ?? "", demo: true };
+const GIGS_OFFICE: Office = { id: "gigs", name: t("Job Hunting Office"), team: "gigs", url: URL ?? "", key: KEY ?? "", demo: true };
 
 function envOffices(): Office[] {
   try {
@@ -115,7 +116,8 @@ export const officeLive = () => Boolean(office.url && office.key);
 /** A link into this office's CRM, or "" when no CRM address is configured. */
 export function crmLink(path: string) {
   const base = (office.crm ?? CRM_URL).replace(/\/+$/, "");
-  return base ? base + path : "";
+  // An explicit choice of language goes along, so the CRM opens in it too.
+  return base ? base + path + (path && chosen ? `${path.includes("?") ? "&" : "?"}lang=${chosen}` : "") : "";
 }
 
 const clients = new Map<string, SupabaseClient>();
@@ -140,7 +142,7 @@ export async function currentSession(): Promise<Session | null> {
 }
 export async function signIn(email: string, password: string) {
   const c = supabase();
-  if (!c) throw new Error("Live mode is not configured");
+  if (!c) throw new Error(t("Live mode is not configured"));
   const { error } = await c.auth.signInWithPassword({ email, password });
   if (error) throw error;
 }
@@ -197,7 +199,7 @@ export async function loadLive(): Promise<Snapshot> {
     for (const r of [agents, activity]) if (r.error) throw r.error;
     const snap = { ...emptySnapshot("gigs"), agents: (agents.data as Agent[]).filter(onTeam("gigs")), activity: (activity.data as Activity[]).reverse(), gigs };
     if (!snap.agents.some((a) => a.team === "gigs")) {
-      throw new Error("This account can't see the gigs team. Sign in as Letty, Marvin or a gigs agent.");
+      throw new Error(t("This account can't see the gigs team. Sign in as Letty, Marvin or a gigs agent."));
     }
     return snap;
   }
@@ -231,7 +233,7 @@ export async function loadLive(): Promise<Snapshot> {
     capacityLimit: capacityOf(terms.data as { key: string; value: unknown }[] | null),
   };
   if (!snap.agents.some((a) => a.team !== "owners")) {
-    throw new Error("Signed in, but this account can't see the agency squad, so the CRM shows it nothing here.");
+    throw new Error(t("Signed in, but this account can't see the agency squad, so the CRM shows it nothing here."));
   }
   return snap;
 }
@@ -403,19 +405,19 @@ export function gigStats(gigs: Gig[]) {
 
 /** The CRM's pipeline stages, in order, with the agent who works each. */
 export const STAGES: { key: string; label: string; owner: string }[] = [
-  { key: "held", label: "Held", owner: "hunter" }, { key: "found", label: "Found", owner: "hunter" },
-  { key: "screened", label: "Screened", owner: "jordan" }, { key: "draft_ready", label: "Draft ready", owner: "jordan" },
-  { key: "approved", label: "Approved", owner: "marvin" }, { key: "sent", label: "Sent", owner: "jordan" },
-  { key: "replied", label: "Replied", owner: "jordan" }, { key: "discovery", label: "Discovery", owner: "quinn" },
-  { key: "proposal", label: "Proposal", owner: "quinn" }, { key: "signed", label: "Signed", owner: "quinn" },
-  { key: "in_delivery", label: "In delivery", owner: "dana" }, { key: "delivered", label: "Delivered", owner: "dana" },
-  { key: "care_plan", label: "Care plan", owner: "dana" },
+  { key: "held", label: t("Held"), owner: "hunter" }, { key: "found", label: t("Found"), owner: "hunter" },
+  { key: "screened", label: t("Screened"), owner: "jordan" }, { key: "draft_ready", label: t("Draft ready"), owner: "jordan" },
+  { key: "approved", label: t("Approved"), owner: "marvin" }, { key: "sent", label: t("Sent"), owner: "jordan" },
+  { key: "replied", label: t("Replied"), owner: "jordan" }, { key: "discovery", label: t("Discovery"), owner: "quinn" },
+  { key: "proposal", label: t("Proposal"), owner: "quinn" }, { key: "signed", label: t("Signed"), owner: "quinn" },
+  { key: "in_delivery", label: t("In delivery"), owner: "dana" }, { key: "delivered", label: t("Delivered"), owner: "dana" },
+  { key: "care_plan", label: t("Care plan"), owner: "dana" },
 ];
 export const GIG_STAGES: { key: Gig["stage"]; label: string; owner: string }[] = [
-  { key: "found", label: "Found", owner: "gig_qualifier" }, { key: "qualified", label: "Qualified", owner: "gig_bidder" },
-  { key: "proposal_ready", label: "Awaiting Marvin", owner: "marvin" }, { key: "approved", label: "Approved", owner: "gig_bidder" },
-  { key: "applied", label: "Applied", owner: "gig_bidder" }, { key: "interviewing", label: "Interviewing", owner: "gig_bidder" },
-  { key: "won", label: "Won", owner: "gig_lead" },
+  { key: "found", label: t("Found"), owner: "gig_qualifier" }, { key: "qualified", label: t("Qualified"), owner: "gig_bidder" },
+  { key: "proposal_ready", label: t("Awaiting Marvin"), owner: "marvin" }, { key: "approved", label: t("Approved"), owner: "gig_bidder" },
+  { key: "applied", label: t("Applied"), owner: "gig_bidder" }, { key: "interviewing", label: t("Interviewing"), owner: "gig_bidder" },
+  { key: "won", label: t("Won"), owner: "gig_lead" },
 ];
 
 // ---------------------------------------------------------------------------
@@ -449,16 +451,16 @@ export interface Kpi { label: string; value: string; warn?: boolean; href?: stri
 /** The top bar: the same headline numbers as the CRM's Overview (agency) or Gigs page (gigs). */
 export function kpis(snap: Snapshot, states: AgentState[]): Kpi[] {
   const ai = states.filter((s) => s.agent.kind === "ai");
-  const working: Kpi = { label: "Working now", value: `${ai.filter((s) => s.status === "working").length}/${ai.length}` };
-  const actions: Kpi = { label: "Actions today", value: String(sum(ai.map((s) => s.today))), href: snap.team === "gigs" ? "/gigs" : "/activity" };
+  const working: Kpi = { label: t("Working now"), value: `${ai.filter((s) => s.status === "working").length}/${ai.length}` };
+  const actions: Kpi = { label: t("Actions today"), value: String(sum(ai.map((s) => s.today))), href: snap.team === "gigs" ? "/gigs" : "/activity" };
   if (snap.team === "gigs") {
     const g = gigStats(snap.gigs);
     return [working, actions,
-      { label: "Open gigs", value: String(g.open), href: "/gigs" },
-      { label: "Applied", value: String(g.applied), href: "/gigs" },
-      { label: "Won", value: g.won ? `${g.won} · ${usd(g.wonValue)}` : "0", href: "/gigs" },
-      { label: "Win rate", value: pct(g.winRate), href: "/gigs" },
-      { label: "Needs Marvin", value: String(g.awaiting), warn: g.awaiting > 0, href: "/gigs" },
+      { label: t("Open gigs"), value: String(g.open), href: "/gigs" },
+      { label: t("Applied"), value: String(g.applied), href: "/gigs" },
+      { label: t("Won"), value: g.won ? `${g.won} · ${usd(g.wonValue)}` : "0", href: "/gigs" },
+      { label: t("Win rate"), value: pct(g.winRate), href: "/gigs" },
+      { label: t("Needs Marvin"), value: String(g.awaiting), warn: g.awaiting > 0, href: "/gigs" },
     ];
   }
   const ds = dealStats(snap.deals);
@@ -466,11 +468,11 @@ export function kpis(snap: Snapshot, states: AgentState[]): Kpi[] {
   const cap = capacity(snap.projects, snap.capacityLimit);
   const owner = snap.batches.length + snap.escalations.filter(isForOwner).length;
   return [working, actions,
-    { label: "Open pipeline", value: usd(ds.pipelineValue), href: "/deals" },
-    { label: "MRR", value: usd(m.billing), href: "/revenue" },
-    { label: "Win rate", value: pct(ds.winRate), href: "/revenue" },
-    { label: "Capacity", value: `${cap.used}/${cap.limit}`, warn: cap.remaining === 0, href: "/projects" },
-    { label: "Needs Marvin", value: String(owner), warn: owner > 0, href: "/approvals" },
+    { label: t("Open pipeline"), value: usd(ds.pipelineValue), href: "/deals" },
+    { label: t("MRR"), value: usd(m.billing), href: "/revenue" },
+    { label: t("Win rate"), value: pct(ds.winRate), href: "/revenue" },
+    { label: t("Capacity"), value: `${cap.used}/${cap.limit}`, warn: cap.remaining === 0, href: "/projects" },
+    { label: t("Needs Marvin"), value: String(owner), warn: owner > 0, href: "/approvals" },
   ];
 }
 const sum = (xs: number[]) => xs.reduce((a, b) => a + (Number.isFinite(b) ? b : 0), 0);
@@ -488,8 +490,8 @@ export function tokensOf(a: Activity): number | null {
 }
 
 export const STATUS_LABEL: Record<Status, string> = {
-  working: "Working now", recent: "Active recently", idle: "Idle",
-  blocked: "Needs help", waiting: "Waiting on you",
+  working: t("Working now"), recent: t("Active recently"), idle: t("Idle"),
+  blocked: t("Needs help"), waiting: t("Waiting on you"),
 };
 
 const ago = (iso: string) => Date.now() - +new Date(iso);
@@ -506,14 +508,20 @@ const ACTION_VERB: Record<string, string> = {
   add_lesson: "Writing a lesson", raise_escalation: "Raising an escalation", update_escalation: "Handling an escalation",
   record_approval: "Recording an approval", stage_change: "Moving a lead", advance_stage: "Moving a lead",
   set_manual_check: "Quality-checking a lead", hold_lead: "Holding a lead", link_leads: "Linking duplicate leads",
-  post_message: "Posting to team chat", import_history: "Importing past work",
+  post_message: "Posting to team chat", answer_chat: "Answering in team chat", answer_prompt: "Answering a question", import_history: "Importing past work",
   create_gig: "Logging a new gig", import_gig: "Importing a past gig", update_gig: "Updating a gig",
   gig_qualified: "Qualifying a gig", gig_passed: "Passing on a gig", gig_proposal_ready: "Sending a proposal to Marvin",
   gig_approved: "Approving a proposal", gig_applied: "Applying to a gig", gig_interviewing: "Interviewing for a gig",
   gig_won: "Winning a gig", gig_lost: "Closing a lost gig", gig_found: "Reopening a gig",
   commit: "Shipping code",
+  create_follow_up: "Writing a follow-up", revise_draft: "Revising a draft", hold_draft: "Holding a draft", release_draft: "Releasing a draft",
+  release_lead: "Releasing a lead", clear_lead_link: "Clearing a duplicate link", delete_lead: "Deleting a lead", request_recheck: "Asking for a new check",
+  create_lead_blocked: "Blocked on a duplicate lead", create_lead_refused_region: "Refused a lead's region", set_city_lane: "Choosing a city's lane",
+  set_draft_recipient: "Setting a draft's recipient", set_lead_compliance: "Checking compliance", set_company_profile: "Profiling a company",
+  update_company_details: "Updating company details", update_contact_details: "Updating contact details", mark_batch_reminded: "Reminding about a batch",
+  set_outreach_rule: "Changing an outreach rule", set_outreach_settings: "Changing outreach settings", set_gig_agent_profile: "Setting up an agent", reset_login: "Resetting a login",
 };
-export const verb = (action: string) => ACTION_VERB[action] ?? action.replace(/_/g, " ");
+export const verb = (action: string) => t(ACTION_VERB[action] ?? action.replace(/_/g, " "));
 
 export function deriveStates(snap: Snapshot, claude: Activity[], withClaude = true): AgentState[] {
   const agents = [...snap.agents.filter((a) => a.active || a.kind === "ai"), ...(withClaude ? [CLAUDE] : [])];
@@ -539,64 +547,64 @@ export function deriveStates(snap: Snapshot, claude: Activity[], withClaude = tr
     let stats: AgentState["stats"] = [];
     switch (agent.code) {
       case "hunter": stats = [
-        { label: "New leads (found)", value: leadsBy(["found"]) },
-        { label: "Leads logged this week", value: thisWeek(/create_lead/) },
+        { label: t("New leads (found)"), value: leadsBy(["found"]) },
+        { label: t("Leads logged this week"), value: thisWeek(/create_lead/) },
       ]; break;
       case "jordan": stats = [
-        { label: "To screen / draft", value: leadsBy(["screened", "draft_ready"]) },
-        { label: "Batches awaiting Marvin", value: snap.batches.length, warn: snap.batches.length > 0 },
-        { label: "Sent, waiting reply", value: leadsBy(["approved", "sent"]) },
+        { label: t("To screen / draft"), value: leadsBy(["screened", "draft_ready"]) },
+        { label: t("Batches awaiting Marvin"), value: snap.batches.length, warn: snap.batches.length > 0 },
+        { label: t("Sent, waiting reply"), value: leadsBy(["approved", "sent"]) },
       ]; break;
       case "quinn": stats = [
-        { label: "In discovery", value: leadsBy(["replied", "discovery"]) },
-        { label: "Proposals out", value: leadsBy(["proposal"]) },
+        { label: t("In discovery"), value: leadsBy(["replied", "discovery"]) },
+        { label: t("Proposals out"), value: leadsBy(["proposal"]) },
       ]; break;
       case "dana": {
         const inFlight = snap.projects.filter((p) => IN_FLIGHT.includes(p.status));
         const risk = inFlight.filter((p) => p.status === "at_risk").length;
         stats = [
-          { label: "Projects in flight", value: inFlight.length },
-          { label: "At risk", value: risk, warn: risk > 0 },
-          { label: "On care plans", value: leadsBy(["care_plan"]) },
+          { label: t("Projects in flight"), value: inFlight.length },
+          { label: t("At risk"), value: risk, warn: risk > 0 },
+          { label: t("On care plans"), value: leadsBy(["care_plan"]) },
         ]; break;
       }
       case "top_g": stats = [
-        { label: "Open escalations", value: openEsc.length, warn: openEsc.length > 0 },
-        { label: "With Marvin", value: openEsc.filter(isForOwner).length },
+        { label: t("Open escalations"), value: openEsc.length, warn: openEsc.length > 0 },
+        { label: t("With Marvin"), value: openEsc.filter(isForOwner).length },
       ]; break;
       case "gig_lead": stats = [
-        { label: "Open gigs", value: g.open },
-        { label: "Won", value: g.won ? `${g.won} · ${usd(g.wonValue)}` : 0 },
-        { label: "Win rate", value: pct(g.winRate) },
+        { label: t("Open gigs"), value: g.open },
+        { label: t("Won"), value: g.won ? `${g.won} · ${usd(g.wonValue)}` : 0 },
+        { label: t("Win rate"), value: pct(g.winRate) },
       ]; break;
       case "gig_scout": stats = [
-        { label: "New gigs to qualify", value: gigsIn("found").length },
-        { label: "Gigs logged this week", value: thisWeek(/create_gig|import_gig/) },
+        { label: t("New gigs to qualify"), value: gigsIn("found").length },
+        { label: t("Gigs logged this week"), value: thisWeek(/create_gig|import_gig/) },
       ]; break;
       case "gig_qualifier": stats = [
-        { label: "To qualify", value: gigsIn("found").length },
-        { label: "Qualified this week", value: thisWeek(/gig_qualified/) },
-        { label: "Passed this week", value: thisWeek(/gig_passed/) },
+        { label: t("To qualify"), value: gigsIn("found").length },
+        { label: t("Qualified this week"), value: thisWeek(/gig_qualified/) },
+        { label: t("Passed this week"), value: thisWeek(/gig_passed/) },
       ]; break;
       case "gig_bidder": stats = [
-        { label: "Proposals to write", value: gigsIn("qualified").length },
-        { label: "With Marvin", value: g.awaiting, warn: g.awaiting > 0 },
-        { label: "Applied / interviewing", value: gigsIn("applied", "interviewing").length },
+        { label: t("Proposals to write"), value: gigsIn("qualified").length },
+        { label: t("With Marvin"), value: g.awaiting, warn: g.awaiting > 0 },
+        { label: t("Applied / interviewing"), value: gigsIn("applied", "interviewing").length },
       ]; break;
       case "marvin": stats = gigsTeam ? [
-        { label: "Proposals to approve", value: g.awaiting, warn: g.awaiting > 0 },
+        { label: t("Proposals to approve"), value: g.awaiting, warn: g.awaiting > 0 },
       ] : [
-        { label: "Batches to approve", value: snap.batches.length, warn: snap.batches.length > 0 },
-        { label: "Escalations for you", value: openEsc.filter(isForOwner).length },
+        { label: t("Batches to approve"), value: snap.batches.length, warn: snap.batches.length > 0 },
+        { label: t("Escalations for you"), value: openEsc.filter(isForOwner).length },
       ]; break;
       case "letty": stats = [
-        { label: "Waiting on Marvin", value: forMarvin },
+        { label: t("Waiting on Marvin"), value: forMarvin },
       ]; break;
       case "claude": stats = [
-        { label: "Commits this week", value: week },
+        { label: t("Commits this week"), value: week },
       ]; break;
     }
-    stats.push({ label: "Actions today", value: today });
+    stats.push({ label: t("Actions today"), value: today });
 
     // Current run of work: walk back through actions while gaps stay under 30 minutes.
     let onTaskSince: string | null = null;
@@ -626,41 +634,41 @@ export function deriveStates(snap: Snapshot, claude: Activity[], withClaude = tr
     switch (agent.code) {
       case "dana":
         snap.milestones.slice(0, 5).forEach((m) => upNext.push({
-          when: m.due_date ? shortDate(m.due_date) : "No date", what: `${m.title} · ${m.project}`, warn: isSlipping(m),
+          when: m.due_date ? shortDate(m.due_date) : t("No date"), what: `${m.title} · ${m.project}`, warn: isSlipping(m),
         }));
-        snap.care.filter((c) => c.renewal_date).slice(0, 2).forEach((c) => upNext.push({ when: shortDate(c.renewal_date!), what: "Care plan renewal" }));
+        snap.care.filter((c) => c.renewal_date).slice(0, 2).forEach((c) => upNext.push({ when: shortDate(c.renewal_date!), what: t("Care plan renewal") }));
         break;
       case "jordan":
-        snap.batches.forEach((b) => upNext.push({ when: timeAgo(b.submitted_at), what: `Batch #${b.ref} waiting for Marvin's approval`, warn: true }));
-        if (leadsBy(["screened"])) upNext.push({ when: "Queue", what: `${leadsBy(["screened"])} screened leads to draft` });
-        if (leadsBy(["found"])) upNext.push({ when: "Queue", what: `${leadsBy(["found"])} new leads to screen` });
+        snap.batches.forEach((b) => upNext.push({ when: timeAgo(b.submitted_at), what: t("Batch #{0} waiting for Marvin's approval", b.ref), warn: true }));
+        if (leadsBy(["screened"])) upNext.push({ when: t("Queue"), what: t("{0} screened leads to draft", leadsBy(["screened"])) });
+        if (leadsBy(["found"])) upNext.push({ when: t("Queue"), what: t("{0} new leads to screen", leadsBy(["found"])) });
         break;
       case "quinn":
-        if (leadsBy(["replied"])) upNext.push({ when: "Queue", what: `${leadsBy(["replied"])} replies to follow up` });
-        if (leadsBy(["proposal"])) upNext.push({ when: "Waiting", what: `${leadsBy(["proposal"])} proposals out with clients` });
+        if (leadsBy(["replied"])) upNext.push({ when: t("Queue"), what: t("{0} replies to follow up", leadsBy(["replied"])) });
+        if (leadsBy(["proposal"])) upNext.push({ when: t("Waiting"), what: t("{0} proposals out with clients", leadsBy(["proposal"])) });
         break;
       case "top_g": case "letty": case "marvin":
         if (gigsTeam) {
-          gigsIn("proposal_ready").forEach((x) => upNext.push({ when: "Approve", what: gigLine(x), warn: true }));
+          gigsIn("proposal_ready").forEach((x) => upNext.push({ when: t("Approve"), what: gigLine(x), warn: true }));
           break;
         }
         openEsc.filter((e) => agent.code === "top_g" || isForOwner(e))
-          .forEach((e) => upNext.push({ when: e.severity, what: `E-${e.ref}: ${e.title}`, warn: e.severity === "high" || e.severity === "urgent" }));
-        if (agent.code !== "top_g") snap.batches.forEach((b) => upNext.push({ when: "Approve", what: `Outreach batch #${b.ref} from Jordan`, warn: true }));
+          .forEach((e) => upNext.push({ when: t(e.severity), what: `E-${e.ref}: ${e.title}`, warn: e.severity === "high" || e.severity === "urgent" }));
+        if (agent.code !== "top_g") snap.batches.forEach((b) => upNext.push({ when: t("Approve"), what: t("Outreach batch #{0} from Jordan", b.ref), warn: true }));
         break;
       case "hunter":
-        if (leadsBy(["held"])) upNext.push({ when: "On hold", what: `${leadsBy(["held"])} leads waiting on details` });
+        if (leadsBy(["held"])) upNext.push({ when: t("On hold"), what: t("{0} leads waiting on details", leadsBy(["held"])) });
         break;
       case "gig_qualifier": case "gig_scout":
-        gigsIn("found").slice(0, 5).forEach((x) => upNext.push({ when: "Qualify", what: gigLine(x) }));
+        gigsIn("found").slice(0, 5).forEach((x) => upNext.push({ when: t("Qualify"), what: gigLine(x) }));
         break;
       case "gig_bidder":
-        gigsIn("approved").forEach((x) => upNext.push({ when: "Apply", what: gigLine(x), warn: true }));
-        gigsIn("qualified").slice(0, 4).forEach((x) => upNext.push({ when: "Write", what: gigLine(x) }));
+        gigsIn("approved").forEach((x) => upNext.push({ when: t("Apply"), what: gigLine(x), warn: true }));
+        gigsIn("qualified").slice(0, 4).forEach((x) => upNext.push({ when: t("Write"), what: gigLine(x) }));
         break;
       case "gig_lead":
-        gigsIn("interviewing").forEach((x) => upNext.push({ when: "Interview", what: gigLine(x) }));
-        if (g.awaiting) upNext.push({ when: "Marvin", what: `${g.awaiting} proposal${g.awaiting > 1 ? "s" : ""} waiting for approval`, warn: true });
+        gigsIn("interviewing").forEach((x) => upNext.push({ when: t("Interview"), what: gigLine(x) }));
+        if (g.awaiting) upNext.push({ when: "Marvin", what: t("{0} proposal{1|s} waiting for approval", g.awaiting, g.awaiting > 1), warn: true });
         break;
     }
 
@@ -668,18 +676,18 @@ export function deriveStates(snap: Snapshot, claude: Activity[], withClaude = tr
     let statusText: string;
     const urgent = raised.find((e) => e.severity === "urgent" || e.severity === "high");
     if (agent.code === "marvin" && forMarvin) {
-      status = "waiting"; statusText = `${forMarvin} thing${forMarvin > 1 ? "s" : ""} waiting for a decision`;
+      status = "waiting"; statusText = t("{0} thing{1|s} waiting for a decision", forMarvin, forMarvin > 1);
     } else if (agent.kind === "human") {
       status = last && ago(last.created_at) < 15 * 60000 ? "working" : "idle";
-      statusText = last ? verb(last.action) : "Nothing waiting";
+      statusText = last ? verb(last.action) : t("Nothing waiting");
     } else if (urgent) {
-      status = "blocked"; statusText = `Escalated: ${urgent.title}`;
+      status = "blocked"; statusText = t("Escalated: {0}", urgent.title);
     } else if (last && ago(last.created_at) < 15 * 60000) {
       status = "working"; statusText = verb(last.action);
     } else if (last && ago(last.created_at) < 6 * 3600000) {
-      status = "recent"; statusText = `Last: ${verb(last.action).toLowerCase()}`;
+      status = "recent"; statusText = t("Last: {0}", verb(last.action).toLowerCase());
     } else {
-      status = "idle"; statusText = last ? `Last seen ${timeAgo(last.created_at)}` : "No activity yet";
+      status = "idle"; statusText = last ? t("Last seen {0}", timeAgo(last.created_at)) : t("No activity yet");
     }
     return {
       agent, status, statusText, last, recent: mine.slice(0, 12), today, week, stats,
@@ -689,19 +697,19 @@ export function deriveStates(snap: Snapshot, claude: Activity[], withClaude = tr
 }
 
 export function shortDate(d: string) {
-  return new Date(d.slice(0, 10) + "T12:00:00").toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  return new Date(d.slice(0, 10) + "T12:00:00").toLocaleDateString(LOCALE, { month: "short", day: "numeric" });
 }
 export function duration(iso: string) {
   const m = Math.max(1, Math.round(ago(iso) / 60000));
-  return m < 60 ? `${m}m` : `${Math.floor(m / 60)}h ${m % 60}m`;
+  return m < 60 ? t("{0}m", m) : t("{0}h {1}m", Math.floor(m / 60), m % 60);
 }
 
 export function timeAgo(iso: string) {
   const s = Math.max(0, Math.round(ago(iso) / 1000));
-  if (s < 60) return "just now";
-  const m = Math.round(s / 60); if (m < 60) return `${m}m ago`;
-  const h = Math.round(m / 60); if (h < 48) return `${h}h ago`;
-  return `${Math.round(h / 24)}d ago`;
+  if (s < 60) return t("just now");
+  const m = Math.round(s / 60); if (m < 60) return t("{0}m ago", m);
+  const h = Math.round(m / 60); if (h < 48) return t("{0}h ago", h);
+  return t("{0}d ago", Math.round(h / 24));
 }
 
 /** Who a piece of work is handed to, so the world can fly a packet between stations. */

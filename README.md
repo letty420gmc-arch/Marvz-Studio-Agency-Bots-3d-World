@@ -40,11 +40,11 @@ A team on a different CRM (another Supabase project) can be added with `VITE_OFF
 
 Click an agent and write in the box at the bottom of its panel. It stops, faces you, thinks, and says the start of its answer; the whole answer is in the **Chat** tab. Conversations are the same ones as on the CRM's **Ask** page, so you can start here and continue there.
 
-- **Answer with** picks one of your AI connections (an API key, or your Claude or ChatGPT plan through the plan bridge) or the bot itself through team chat. **Connect AI** opens the CRM's Connections page, where keys and plans are added. The world never sees a key.
+- **Answer with** picks one of your AI connections (an API key, or your Claude or ChatGPT plan through the plan bridge) or team chat, where the agent answers in front of the whole team. **Connect AI** opens the CRM's Connections page, where keys and plans are added. The world never sees a key.
 - Only the two owners can prompt agents; the database enforces it. Everyone else sees the panel without the box.
 - It needs the CRM's `ask_agents` migration and the `squad-ai` Edge Function (see the CRM's README). Until those are live, the Chat tab says so.
 
-- **Ask / Give a job** switches between a question and a job. A job is stored with `Job:` in front, so it reads the same on the CRM's Ask page and in team chat. An AI connection writes the work (a draft, a plan, a list) as the answer; it can't change the CRM. The bot's own route posts the job in team chat, and the bot has to read team chat and reply there.
+- **Ask / Give a job** switches between a question and a job. A job is stored with `Job:` in front, so it reads the same on the CRM's Ask page and in team chat. An AI connection writes the work (a draft, a plan, a list) as the answer; it can't change the CRM. The team chat route posts it there and shows the agent's reply (needs an API key marked **answers team chat** in the CRM).
 
 ## Walking the plaza yourself
 
@@ -96,6 +96,10 @@ cp .env.example .env.local   # optional: without it you get demo mode
 npm run dev
 ```
 
+## Languages
+
+English and Spanish. The EN/ES button and the sign-in window switch it; the first visit follows the browser, and links from the CRM pass `?lang=`. The English text is the key: wrap new texts in `t("…")` and add the Spanish to `src/es.ts` (a test checks that none is missing). Agents' own words, activity summaries and sample data stay as written.
+
 ## Deploy (Vercel)
 
 Import the repo in Vercel (Vite is detected automatically) and set:
@@ -103,11 +107,11 @@ Import the repo in Vercel (Vite is detected automatically) and set:
 ```
 VITE_SUPABASE_URL=https://tgwrpjozgnmwoaypxzsk.supabase.co
 VITE_SUPABASE_ANON_KEY=<the CRM's anon key: same value as NEXT_PUBLIC_SUPABASE_ANON_KEY>
-VITE_CRM_URL=https://squad-crm-gray.vercel.app
+VITE_CRM_URL=https://squad-crm.marvz-studio.workers.dev
 VITE_CLAUDE_REPOS=letty420gmc-arch/Grok-Bot-s-CRM-,letty420gmc-arch/Marvz-Studio-Agency-Bots-3d-World
 ```
 
-The CRM links here through `NEXT_PUBLIC_WORLD_URL` (default `https://squad-world.vercel.app`).
+The CRM links here through `NEXT_PUBLIC_WORLD_URL` (default `https://squad-world.marvz-studio.workers.dev`).
 
 ## Tests
 

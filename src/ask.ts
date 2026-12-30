@@ -4,6 +4,7 @@
  */
 import { type Agent, crmLink, currentOffice, isMainCrm, supabase, timeAgo } from "./data";
 import { esc } from "./world";
+import { t } from "./i18n";
 
 interface Connection {
   id: string; kind: "api_key" | "plan"; label: string; model: string | null; is_default: boolean; bridge_seen_at: string | null;
@@ -70,7 +71,7 @@ export class AskPanel {
     $("#ask-kind").addEventListener("click", (e) => { const k = (e.target as HTMLElement).dataset.kind; if (k) { this.kind = k as "ask" | "job"; this.render(); this.text.focus(); } });
     this.select.addEventListener("change", () => { this.via = this.select.value; this.render(); });
     $("#ask-signin").addEventListener("click", () => this.hooks.signIn());
-    $("#tabs").addEventListener("click", (e) => { const t = (e.target as HTMLElement).dataset.tab; if (t) { this.tab = t as "work" | "chat"; this.render(); } });
+    $("#tabs").addEventListener("click", (e) => { const tab = (e.target as HTMLElement).dataset.tab; if (tab) { this.tab = tab as "work" | "chat"; this.render(); } });
     this.chat.addEventListener("click", (e) => { const q = (e.target as HTMLElement).closest<HTMLElement>("[data-ask]")?.dataset.ask; if (q) void this.send(q); });
   }
 
@@ -111,7 +112,7 @@ export class AskPanel {
       const uid = (await c.auth.getSession()).data.session?.user.id;
       const { data, error } = await c.from("agents").select("code").eq("auth_user_id", uid ?? "").limit(1);
       if (era !== this.era) return;
-      if (error) { this.error("Couldn't check your account. Try again in a moment."); return; }
+      if (error) { this.error(t("Couldn't check your account. Try again in a moment.")); return; }
       this.owner = ["letty", "marvin"].includes(data?.[0]?.code);
       this.render();
       if (!this.owner) return;
@@ -163,12 +164,12 @@ export class AskPanel {
   private async send(question: string) {
     const said = question.trim(), c = supabase(), q = said && this.kind === "job" && !JOB.test(said) ? `Job: ${said}` : said, agent = this.agent, era = this.era, via = this.route();
     if (!c || !agent || !q || this.sending || !this.askable()) return;
-    if (!via) { this.error("Connect an AI first."); return; }
+    if (!via) { this.error(t("Connect an AI first.")); return; }
     this.sending = true; this.tab = "chat"; this.error(""); this.render();
     const { data, error } = await c.rpc("ask_agent", { p_agent: agent.code, p_prompt: q, p_route: via === "chat" ? "chat" : "ai", p_connection: via === "chat" ? null : via, p_source: "world" });
     if (era !== this.era) return;
     this.sending = false;
-    if (error) { this.error(notSetUp(error) ? "Prompting isn't switched on in the CRM yet." : error.message); this.render(); return; }
+    if (error) { this.error(notSetUp(error) ? t("Prompting isn't switched on in the CRM yet.") : error.message); this.render(); return; }
     const row = data as Prompt & { kind: string | null };
     this.drafts.delete(agent.code);
     if (this.agent?.code === agent.code) this.text.value = "";
@@ -179,7 +180,7 @@ export class AskPanel {
     if (!run.error || era !== this.era) return;
     const res = (run.error as { context?: Response }).context;
     const why = res && typeof res.json === "function" ? (await res.json().catch(() => null))?.error : null;
-    this.receive(agent.code, this.threads.get(agent.code)!.map((p) => p.id === row.id ? { ...p, status: "error", error: why ?? "Could not reach the server. Check your connection and try again." } : p));
+    this.receive(agent.code, this.threads.get(agent.code)!.map((p) => p.id === row.id ? { ...p, status: "error", error: why ?? t("Could not reach the server. Check your connection and try again.") } : p));
     this.render();
   }
 
@@ -203,19 +204,19 @@ export class AskPanel {
     document.querySelectorAll<HTMLElement>("#tabs [data-tab]").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.tab === tab)));
     $("#detail-body").hidden = tab !== "work"; this.chat.hidden = tab !== "chat";
     $("#ask").hidden = !can;
-    const signin = $("#ask-signin"); signin.hidden = !ai || this.live; signin.textContent = `Sign in to talk to ${a.name}`;
+    const signin = $("#ask-signin"); signin.hidden = !ai || this.live; signin.textContent = t("Sign in to talk to {0}", a.name);
     document.querySelectorAll<HTMLElement>("#ask-kind [data-kind]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.kind === this.kind)));
-    this.text.placeholder = this.kind === "job" ? `Give ${a.name} a job…` : `Message ${a.name}…`;
+    this.text.placeholder = this.kind === "job" ? t("Give {0} a job…", a.name) : t("Message {0}…", a.name);
 
     const options = [
-      ...(this.route() ? [] : [`<option value="">Nothing connected yet</option>`]),
-      ...this.connections.map((c) => `<option value="${esc(c.id)}" ${usable(c) ? "" : "disabled"}>${esc(c.label)}${c.model ? ` · ${esc(c.model)}` : ""}${usable(c) ? "" : " (bridge is off)"}</option>`),
-      ...(a.code === "claude" ? [] : [`<option value="chat">${esc(a.name)}'s own bot (team chat)</option>`]),
+      ...(this.route() ? [] : [`<option value="">${t("Nothing connected yet")}</option>`]),
+      ...this.connections.map((c) => `<option value="${esc(c.id)}" ${usable(c) ? "" : "disabled"}>${esc(c.label)}${c.model ? ` · ${esc(c.model)}` : ""}${usable(c) ? "" : t(" (bridge is off)")}</option>`),
+      ...(a.code === "claude" ? [] : [`<option value="chat">${t("Team chat")}</option>`]),
     ].join("");
     if (this.select.dataset.html !== options) { this.select.dataset.html = options; this.select.innerHTML = options; }
     this.select.value = this.route();
-    $("#ask-hint").textContent = this.route() === "chat" ? `Posted to ${a.name}'s own bot in team chat. It replies when it next checks there.`
-      : this.kind === "job" ? `${a.name} writes the work for you here. Nothing is changed in the CRM or sent to anyone.` : "";
+    $("#ask-hint").textContent = this.route() === "chat" ? t("Posted to team chat, where {0} answers and the whole team can read it.", a.name)
+      : this.kind === "job" ? t("{0} writes the work for you here. Nothing is changed in the CRM or sent to anyone.", a.name) : "";
     if (this.wantFocus && can) { this.wantFocus = false; this.text.focus({ preventScroll: true }); }
     const link = $<HTMLAnchorElement>("#ask-connect"), href = crmLink("/connections");
     link.hidden = !href; if (href) link.href = href;
@@ -226,13 +227,13 @@ export class AskPanel {
   private conversation(a: Agent) {
     const rows = this.threads.get(a.code);
     let html: string;
-    if (!this.live) html = `<div class="chat-empty"><p>Sign in with your CRM account to give ${esc(a.name)} a prompt. It answers with what is in the CRM right now.</p></div>`;
-    else if (!this.ready) html = `<div class="chat-empty"><p>Prompting isn't switched on in the CRM yet. Once its latest update is live, you can talk to ${esc(a.name)} here.</p></div>`;
-    else if (!rows) html = `<div class="chat-empty"><p>Loading…</p></div>`;
-    else if (!rows.length && !this.sending) html = `<div class="chat-empty"><p>${esc(a.name)} answers as ${esc(a.title.toLowerCase())} and can see what is in the CRM right now. Answers are advice: nothing is changed or sent.</p>`
-      + (this.connections.length ? "" : `<p class="no-ai">No AI is connected yet. Use <b>Connect AI</b> below to add DeepSeek, Claude, ChatGPT or another one, and ${esc(a.name)} answers within moments.</p>`)
-      + (this.kind === "job" ? JOBS : IDEAS)[currentOffice().team].map((q) => `<button class="idea" data-ask="${esc(q)}">${esc(q)}</button>`).join("") + `</div>`;
-    else html = rows.map((p) => `<div class="me">${JOB.test(p.prompt) ? `<i class="job">Job</i>` : ""}${esc(p.prompt.replace(JOB, ""))}</div>${reply(p, a)}`).join("");
+    if (!this.live) html = `<div class="chat-empty"><p>${t("Sign in with your CRM account to give {0} a prompt. It answers with what is in the CRM right now.", esc(a.name))}</p></div>`;
+    else if (!this.ready) html = `<div class="chat-empty"><p>${t("Prompting isn't switched on in the CRM yet. Once its latest update is live, you can talk to {0} here.", esc(a.name))}</p></div>`;
+    else if (!rows) html = `<div class="chat-empty"><p>${t("Loading…")}</p></div>`;
+    else if (!rows.length && !this.sending) html = `<div class="chat-empty"><p>${t("{0} answers as {1} and can see what is in the CRM right now. Answers are advice: nothing is changed or sent.", esc(a.name), esc(t(a.title).toLowerCase()))}</p>`
+      + (this.connections.length ? "" : `<p class="no-ai">${t("No AI is connected yet. Use <b>Connect AI</b> below to add DeepSeek, Claude, ChatGPT or another one, and {0} answers within moments.", esc(a.name))}</p>`)
+      + (this.kind === "job" ? JOBS : IDEAS)[currentOffice().team].map((q) => t(q)).map((q) => `<button class="idea" data-ask="${esc(q)}">${esc(q)}</button>`).join("") + `</div>`;
+    else html = rows.map((p) => `<div class="me">${JOB.test(p.prompt) ? `<i class="job">${t("Job")}</i>` : ""}${esc(p.prompt.replace(JOB, ""))}</div>${reply(p, a)}`).join("");
     if (this.chat.dataset.html === html) return;
     this.chat.dataset.html = html; this.chat.innerHTML = html;
     this.chat.style.setProperty("--c", a.color);
@@ -243,11 +244,11 @@ export class AskPanel {
 }
 
 function reply(p: Prompt, a: Agent) {
-  const meta = `<small>${timeAgo(p.created_at)}${p.route === "chat" ? " · team chat" : p.model ? ` · ${esc(p.model)}` : ""}</small>`;
+  const meta = `<small>${timeAgo(p.created_at)}${p.route === "chat" ? ` · ${t("team chat")}` : p.model ? ` · ${esc(p.model)}` : ""}</small>`;
   if (p.status === "done") return `<div class="reply">${format(p.answer ?? "")}${meta}</div>`;
-  if (p.status === "error") return `<div class="reply bad" role="alert"><p>${esc(p.error ?? "Something went wrong.")}</p><button class="again" data-ask="${esc(p.prompt)}">Ask again</button>${meta}</div>`;
-  if (!waiting(p)) return `<div class="reply"><p>No reply came back.</p>${meta}</div>`;
-  return `<div class="reply"><p>${p.route === "chat" ? `Posted in team chat. Waiting for ${esc(a.name)}'s bot to reply.` : `${esc(a.name)} is thinking`} <span class="dots"><b></b><b></b><b></b></span></p></div>`;
+  if (p.status === "error") return `<div class="reply bad" role="alert"><p>${esc(p.error ?? t("Something went wrong."))}</p><button class="again" data-ask="${esc(p.prompt)}">${t("Ask again")}</button>${meta}</div>`;
+  if (!waiting(p)) return `<div class="reply"><p>${t("No reply came back.")}</p>${meta}</div>`;
+  return `<div class="reply"><p>${p.route === "chat" ? t("Posted in team chat. Waiting for {0} to answer.", esc(a.name)) : t("{0} is thinking", esc(a.name))} <span class="dots"><b></b><b></b><b></b></span></p></div>`;
 }
 
 /** Plain text with **bold**, `code` and ``` blocks; everything is escaped first. */
